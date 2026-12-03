@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/Libraries/">
+    <Project Path="RedoxExtensions.Nav/RedoxExtensions.Nav.csproj" />
     <Project Path="RedoxLib/RedoxLib.csproj" />
   </Folder>
   <Folder Name="/Plugins/">

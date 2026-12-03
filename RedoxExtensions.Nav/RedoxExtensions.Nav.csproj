@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CS8981;CS1591;CS9191</NoWarn>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>RedoxExtensions.Nav</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RedoxExtensions.Tests" />
+    <InternalsVisibleTo Include="rectl" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DotRecast.Core" Version="2026.1.3" />
+    <PackageReference Include="DotRecast.Detour" Version="2026.1.3" />
+  </ItemGroup>
+
+</Project>

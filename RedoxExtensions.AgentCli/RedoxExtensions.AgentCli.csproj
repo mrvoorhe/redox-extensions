@@ -15,6 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\RedoxExtensions.Nav\RedoxExtensions.Nav.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The schedule file model and due rules, shared with the plugin. -->
     <Compile Include="..\RedoxExtensions\Scheduling\ScheduledCommand.cs" Link="Shared\ScheduledCommand.cs" />
     <!-- The meta chain watch config model and merge rules, shared with the plugin. -->

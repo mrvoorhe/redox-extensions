@@ -1,0 +1,320 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+
+using RedoxExtensions.Nav;
+
+namespace RedoxExtensions.AgentCli;
+
+/// <summary>
+/// rectl nav ...: offline queries on the RynthNav navmesh.  No game and no bridge instance needed.
+/// </summary>
+public partial class Cli
+{
+    private const int NavCheckSample = 50;
+
+    private int Nav(Arguments parsed)
+    {
+        if (parsed.Positionals.Count == 0)
+        {
+            this._err.WriteLine("Usage: rectl nav path|info|where|check ...  Run 'rectl help'.");
+            return ExitUsage;
+        }
+
+        var sub = parsed.Positionals[0].ToLowerInvariant();
+        var rest = parsed.Positionals.Skip(1).ToList();
+        try
+        {
+            return sub switch
+            {
+                "path" => this.NavPath(parsed, rest),
+                "info" => this.NavInfo(parsed, rest),
+                "where" => this.NavWhere(parsed),
+                "check" => this.NavCheck(parsed),
+                _ => this.UnknownCommand("nav " + sub),
+            };
+        }
+        catch (NavDataException e)
+        {
+            this._err.WriteLine(e.Message);
+            return ExitNoData;
+        }
+    }
+
+    private NavDataLocation NavResolve(Arguments parsed, out string why)
+    {
+        var options = new NavDataOptions
+        {
+            NavDataDir = parsed.Get("navdata"),
+            OverlayDir = parsed.Get("overlay"),
+            Server = parsed.Get("server"),
+            UseLearned = !parsed.Has("no-learned"),
+            StrictLock = parsed.Has("strict-lock"),
+        };
+        return NavDataLocator.Resolve(options, name => this._getEnv(name), out why);
+    }
+
+    private NavData NavOpen(Arguments parsed, out NavDataLocation location)
+    {
+        location = this.NavResolve(parsed, out var why);
+        if (location.State == NavDataState.NotInstalled || location.Dir == null)
+            throw new NavDataException($"NavData not found.  Tried: {why}.  Fix: py meta-tools/navdata.py install, or pass --navdata <dir>.");
+        return NavData.Open(location);
+    }
+
+    private int NavWhere(Arguments parsed)
+    {
+        var location = this.NavResolve(parsed, out _);
+        this.WriteJson(location.ToJson());
+        return ExitOk;
+    }
+
+    private int NavCheck(Arguments parsed)
+    {
+        var location = this.NavResolve(parsed, out var why);
+        var report = location.ToJson();
+        report["why"] = why;
+        var problems = new JsonArray();
+
+        if (location.State == NavDataState.NotInstalled || location.Dir == null)
+        {
+            problems.Add("NavData not installed");
+        }
+        else
+        {
+            if (location.State == NavDataState.IdMismatch)
+                problems.Add("navdata.id differs from the lock");
+
+            using var data = NavData.Open(location);
+            report["setId"] = data.SetId;
+            report["graph"] = data.HasGraph;
+            if (!data.HasGraph)
+                problems.Add("navgraph.bin missing or unreadable");
+
+            var tiles = Directory.EnumerateFiles(location.Dir, "nav_????.tile").OrderBy(f => f, StringComparer.Ordinal).ToList();
+            var step = Math.Max(1, tiles.Count / NavCheckSample);
+            var checkedTiles = 0;
+            var mismatches = new JsonArray();
+            for (var i = 0; i < tiles.Count && checkedTiles < NavCheckSample; i += step)
+            {
+                var landblock = ushort.Parse(Path.GetFileNameWithoutExtension(tiles[i]).Substring(4), NumberStyles.HexNumber);
+                checkedTiles++;
+                if (!data.GraphMatchesTile(landblock, out var detail))
+                    mismatches.Add($"{landblock:X4}: {detail}");
+            }
+
+            report["tileSample"] = new JsonObject { ["checked"] = checkedTiles, ["tiles"] = tiles.Count, ["mismatches"] = mismatches };
+            foreach (var m in mismatches)
+                problems.Add("graph/tile mismatch " + m);
+            foreach (var w in data.Warnings)
+                problems.Add(w);
+        }
+
+        report["problems"] = problems;
+        this.WriteJson(report);
+        return problems.Count == 0 ? ExitOk : ExitFailed;
+    }
+
+    private int NavInfo(Arguments parsed, List<string> rest)
+    {
+        WorldPoint point;
+        ushort landblock;
+        if (rest.Count == 1 && !rest[0].Contains('.') && ushort.TryParse(rest[0].Replace("0x", "", StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out landblock))
+        {
+            point = new WorldPoint((landblock >> 8) * 192.0 + 96, (landblock & 0xFF) * 192.0 + 96);
+        }
+        else if (rest.Count is 2 or 3 && NavNumbers(rest, out var nums))
+        {
+            point = WorldPoint.FromNav(nums[0], nums[1], nums.Count > 2 ? nums[2] : double.NaN);
+            landblock = point.Landblock;
+        }
+        else
+        {
+            this._err.WriteLine("Usage: rectl nav info <ew> <ns> [<z>] | <landblock hex>");
+            return ExitUsage;
+        }
+
+        using var data = this.NavOpen(parsed, out var location);
+        var planner = data.CreatePlanner();
+        var kind = data.GetTileKind(landblock);
+        var json = new JsonObject
+        {
+            ["landblock"] = landblock.ToString("X4"),
+            ["tile"] = kind.ToString(),
+            ["location"] = data.Classify(0, point).ToString(),
+            ["at"] = NavPointJson(point),
+            ["setId"] = data.SetId,
+            ["navDataDir"] = location.Dir,
+        };
+        var tilePath = System.IO.Path.Combine(location.Dir, $"nav_{landblock:X4}.tile");
+        if (File.Exists(tilePath))
+        {
+            var header = RedoxExtensions.Nav.Backend.TileMesh.ReadTile(tilePath).header;
+            json["header"] = new JsonObject
+            {
+                ["polys"] = header.polyCount,
+                ["walkableRadius"] = J(header.walkableRadius, 2),
+                ["walkableHeight"] = J(header.walkableHeight, 2),
+                ["walkableClimb"] = J(header.walkableClimb, 2),
+                ["cellSize"] = J(header.bvQuantFactor > 0 ? 1.0 / header.bvQuantFactor : double.NaN, 3),
+            };
+        }
+
+        if (kind == TileKind.Walkable)
+        {
+            var floors = planner.FloorsAt(point.X, point.Y);
+            json["floors"] = new JsonArray(floors.Select(f => (JsonNode)J(f, 2)).ToArray());
+            if (planner.TrySnap(point, 8, out var ground))
+            {
+                json["ground"] = NavPointJson(ground);
+                json["wallDistance"] = J(planner.WallDistance(ground, 10), 2);
+            }
+        }
+
+        var portals = data.PortalsNear(point, 300).OrderBy(p => p.At.FlatDistanceTo(point)).Take(8);
+        json["portals"] = new JsonArray(portals.Select(p => (JsonNode)new JsonObject
+        {
+            ["name"] = p.Name,
+            ["ew"] = J(p.At.ToNav().Ew, 5),
+            ["ns"] = J(p.At.ToNav().Ns, 5),
+            ["distance"] = J(p.At.FlatDistanceTo(point), 1),
+            ["layer"] = p.Layer,
+        }).ToArray());
+        json["overlay"] = new JsonObject
+        {
+            ["avoid"] = data.StaticAvoids.Count(a => a.Center.FlatDistanceTo(point) <= a.Radius + 100),
+            ["links"] = data.ManualLinks.Count,
+        };
+        this.WriteJson(json);
+        return kind is TileKind.Missing or TileKind.NotFetched ? ExitFailed : ExitOk;
+    }
+
+    private int NavPath(Arguments parsed, List<string> rest)
+    {
+        if (!NavNumbers(rest, out var nums) || nums.Count is not (4 or 6))
+        {
+            this._err.WriteLine(rest.Count == 5
+                ? "nav path: 5 numbers is ambiguous.  Give <ew> <ns> <ew> <ns>, or a z after each point."
+                : "Usage: rectl nav path <ew> <ns> [<z>] <ew> <ns> [<z>]");
+            return ExitUsage;
+        }
+
+        var from = nums.Count == 4 ? WorldPoint.FromNav(nums[0], nums[1]) : WorldPoint.FromNav(nums[0], nums[1], nums[2]);
+        var to = nums.Count == 4 ? WorldPoint.FromNav(nums[2], nums[3]) : WorldPoint.FromNav(nums[3], nums[4], nums[5]);
+
+        var mode = (parsed.Get("mode") ?? "auto").ToLowerInvariant() switch
+        {
+            "auto" => PathMode.Auto,
+            "direct" => PathMode.Direct,
+            "graph" => PathMode.Graph,
+            _ => throw new ArgumentException("--mode must be auto, direct or graph"),
+        };
+        var portals = (parsed.Get("portals") ?? "avoid").ToLowerInvariant() switch
+        {
+            "off" => PortalPolicy.Off,
+            "avoid" => PortalPolicy.Avoid,
+            "strict" => PortalPolicy.Strict,
+            _ => throw new ArgumentException("--portals must be off, avoid or strict"),
+        };
+        var format = (parsed.Get("format") ?? "json").ToLowerInvariant();
+        if (format is not ("json" or "walkto"))
+            throw new ArgumentException("--format must be json or walkto");
+
+        var options = new PathOptions
+        {
+            Mode = mode,
+            Portals = portals,
+            TargetPortal = parsed.Has("into-portal") ? to : null,
+            WallClearance = parsed.Get("wall") is { } wall
+                ? double.Parse(wall, CultureInfo.InvariantCulture)
+                : new PathOptions().WallClearance,
+            Guard = parsed.Has("no-guard") ? DetourGuard.None : DetourGuard.Default,
+        };
+
+        var clock = Stopwatch.StartNew();
+        using var data = this.NavOpen(parsed, out _);
+        var openMs = clock.ElapsedMilliseconds;
+        var result = data.CreatePlanner().FindPath(from, to, options);
+        var totalMs = clock.ElapsedMilliseconds;
+
+        if (format == "walkto" && result.HasPath)
+        {
+            this._out.WriteLine(string.Join(" ", result.Corners.Skip(1).Select(c =>
+            {
+                var nav = c.At.ToNav();
+                return string.Create(CultureInfo.InvariantCulture, $"{nav.Ew:F5} {nav.Ns:F5}");
+            })));
+            return result.Status == PathStatus.Ok ? ExitOk : ExitFailed;
+        }
+
+        var json = new JsonObject
+        {
+            ["status"] = result.Status.ToString(),
+            ["mode"] = result.Mode,
+            ["note"] = result.Note,
+            ["from"] = NavPointJson(from),
+            ["to"] = NavPointJson(to),
+            ["straight"] = J(result.StraightDistance, 1),
+            ["length2D"] = J(result.Length2D, 1),
+            ["length3D"] = J(result.Length3D, 1),
+            ["endDistance"] = J(result.EndDistance, 2),
+            ["portalsAvoided"] = result.PortalsAvoided,
+            ["bent"] = result.Bent,
+            ["pushed"] = result.Pushed,
+            ["fellBack"] = result.FellBack,
+            ["gaps"] = result.Gaps,
+            ["detourGuardTripped"] = result.DetourGuardTripped,
+            ["openMs"] = openMs,
+            ["planMs"] = result.ElapsedMs,
+            ["totalMs"] = totalMs,
+            ["corners"] = new JsonArray(result.Corners.Select(c => (JsonNode)CornerJson(c)).ToArray()),
+        };
+        this.WriteJson(json);
+        return result.Status == PathStatus.Ok ? ExitOk : ExitFailed;
+    }
+
+    private static bool NavNumbers(List<string> texts, out List<double> numbers)
+    {
+        numbers = new List<double>();
+        foreach (var text in texts)
+        {
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                return false;
+            numbers.Add(value);
+        }
+
+        return true;
+    }
+
+    private static JsonObject CornerJson(PathCorner corner)
+    {
+        var nav = corner.At.ToNav();
+        var cell = corner.Landcell != 0 ? new CellPos(corner.Landcell, corner.At.X, corner.At.Y, corner.At.Z) : corner.At.ToOutdoorCell();
+        return new JsonObject
+        {
+            ["ew"] = J(nav.Ew, 5),
+            ["ns"] = J(nav.Ns, 5),
+            ["navZ"] = J(nav.ZNav, 5),
+            ["landcell"] = cell.Landcell.ToString("X8"),
+            ["x"] = J(cell.X, 2),
+            ["y"] = J(cell.Y, 2),
+            ["z"] = J(corner.At.Z, 2),
+            ["leg"] = corner.LegIn.ToString(),
+            ["kind"] = corner.Kind.ToString(),
+            ["note"] = corner.Note,
+        };
+    }
+
+    private static JsonObject NavPointJson(WorldPoint point)
+    {
+        var nav = point.ToNav();
+        return new JsonObject { ["ew"] = J(nav.Ew, 5), ["ns"] = J(nav.Ns, 5), ["navZ"] = J(nav.ZNav, 5), ["z"] = J(point.Z, 2) };
+    }
+
+    private static double? J(double value, int digits) =>
+        double.IsNaN(value) || double.IsInfinity(value) ? null : Math.Round(value, digits);
+}

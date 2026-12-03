@@ -14,6 +14,7 @@ public partial class Cli
     public const int ExitOk = 0;
     public const int ExitFailed = 1;
     public const int ExitUsage = 2;
+    public const int ExitNoData = 3;
 
     private const int DefaultWaitTimeoutMs = 10000;
     private const int ReloadSettleTimeoutMs = 30000;
@@ -110,6 +111,17 @@ public partial class Cli
           metatimeout remove|rm <meta> Remove a meta's timeout from Global.json, or -c's file
           metatimeout fallback <command>|--clear
                                        Set (or clear) the command run when a timed out meta can't be moved on
+          nav path <ew> <ns> [<z>] <ew> <ns> [<z>] [--mode auto|direct|graph] [--portals off|avoid|strict]
+                   [--wall <m>] [--into-portal] [--no-guard] [--format json|walkto]
+                                       Plan a walk on the RynthNav navmesh (offline: no game needed).  z is VT
+                                       units (meters/240).  Prints the corners as JSON.  Exit 1 if the path is
+                                       partial or there is none, 3 if there is no NavData.
+          nav info <ew> <ns> | <landblock hex>
+                                       Tile kind, floors, wall distance and nearest portals at a point
+          nav where                    Where the NavData, overlays and server were found (JSON)
+          nav check                    nav where, plus the resolution trail, the set id and a graph/tile
+                                       agreement sample; exit 1 on any problem
+                                       (nav takes [--navdata <dir>] [--overlay <dir>] [--server <name>] [--no-learned])
 
         If exactly one client has the bridge enabled it's used automatically.
         """;
@@ -160,6 +172,8 @@ public partial class Cli
             return this.Schedule(locator, parsed);
         if (parsed.Command == "metatimeout")
             return this.MetaTimeout(locator, parsed);
+        if (parsed.Command == "nav")
+            return this.Nav(parsed);
 
         var instance = locator.Select(parsed.Get("character"), parsed.GetInt("pid"), out var selectError);
         if (instance == null)
@@ -785,11 +799,22 @@ public partial class Cli
             ["--radius"] = "radius",
             ["--stuck"] = "stuck",
             ["--crop"] = "crop",
+            ["--navdata"] = "navdata",
+            ["--overlay"] = "overlay",
+            ["--hint"] = "hint",
+            ["--mode"] = "mode",
+            ["--portals"] = "portals",
+            ["--wall"] = "wall",
+            ["--format"] = "format",
         };
 
         private static readonly Dictionary<string, string> FlagNames = new()
         {
             ["--blank-dialogs"] = "blank-dialogs",
+            ["--no-learned"] = "no-learned",
+            ["--strict-lock"] = "strict-lock",
+            ["--into-portal"] = "into-portal",
+            ["--no-guard"] = "no-guard",
         };
 
         private readonly Dictionary<string, string> _options = new();
