@@ -190,6 +190,13 @@ public partial class Cli
         {
             ["avoid"] = data.StaticAvoids.Count(a => a.Center.FlatDistanceTo(point) <= a.Radius + 100),
             ["links"] = data.ManualLinks.Count,
+            ["layers"] = new JsonArray(data.Overlay.Layers.Select(l => (JsonNode)new JsonObject
+            {
+                ["name"] = l.Name, ["dir"] = l.Dir, ["exists"] = l.Exists,
+                ["avoid"] = l.Avoid, ["links"] = l.Links, ["nomesh"] = l.NoMesh, ["portalAvoidOff"] = l.PortalAvoidOff,
+                ["atlasOps"] = l.AtlasOps, ["files"] = new JsonArray(l.Files.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray()),
+            }).ToArray()),
+            ["warnings"] = new JsonArray(data.Warnings.Select(w => (JsonNode)JsonValue.Create(w)!).ToArray()),
         };
         this.WriteJson(json);
         return kind is TileKind.Missing or TileKind.NotFetched ? ExitFailed : ExitOk;
@@ -269,6 +276,7 @@ public partial class Cli
             ["pushed"] = result.Pushed,
             ["fellBack"] = result.FellBack,
             ["gaps"] = result.Gaps,
+            ["manualLinks"] = new JsonArray(result.ManualLinks.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
             ["detourGuardTripped"] = result.DetourGuardTripped,
             ["openMs"] = openMs,
             ["planMs"] = result.ElapsedMs,

@@ -150,7 +150,7 @@ public class LegsParityTests
     [Test]
     public void ArwicTownNorthRouteIsFiveCornersNearTheProvenLength()
     {
-        using var data = RealDataLocator.OpenOrSkip();
+        using var data = RealDataLocator.OpenFullOrMiniOrSkip(out _);
         var leg = ReadLegs(RealDataLocator.LegsOrSkip()).First(l => l.Nav.Contains("Arwic TN Route") && !l.Indoor);
 
         var row = Run(data, new[] { leg })[0];
@@ -182,7 +182,7 @@ public class LegsParityTests
     [Test]
     public void AutoModeKeepsTheHarnessAnswerOnADirectHop()
     {
-        using var data = RealDataLocator.OpenOrSkip();
+        using var data = RealDataLocator.OpenFullOrMiniOrSkip(out var mini);
         var planner = data.CreatePlanner();
         var from = WorldPoint.FromNav(56.6450, 33.2676);
         var to = WorldPoint.FromNav(56.7807, 33.5793);
@@ -193,6 +193,7 @@ public class LegsParityTests
         Assert.That(auto.Mode, Is.EqualTo("direct"));
         Assert.That(auto.Length2D, Is.EqualTo(direct.Length2D).Within(0.01));
         Assert.That(data.Portals, Is.Not.Empty);
-        Assert.That(data.SetId, Is.Not.Empty);
+        if (!mini)
+            Assert.That(data.SetId, Is.Not.Empty);
     }
 }

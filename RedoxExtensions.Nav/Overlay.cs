@@ -1,6 +1,9 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using RedoxExtensions.Nav.Compat;
 using RynthCore.Plugin.RynthNav;
-using RynthNav.Routing;
 
 namespace RedoxExtensions.Nav;
 
@@ -11,21 +14,353 @@ public sealed record AvoidArea(string Id, string Kind, WorldPoint Center, double
                                IReadOnlyList<(double X, double Y)>? Polygon, (double Min, double Max)? ZRange,
                                bool Hard, IReadOnlyList<string> Names, string Layer);
 
-public sealed record ManualLink(string Id, IReadOnlyList<WorldPoint> Points, bool TwoWay, string Layer);
+public sealed record ManualLink(string Id, IReadOnlyList<WorldPoint> Points, bool TwoWay, string Layer, double CostFactor = 1.0)
+{
+    public double Length
+    {
+        get
+        {
+            double sum = 0;
+            for (var i = 1; i < Points.Count; i++)
+                sum += Points[i - 1].DistanceTo(Points[i]);
+            return sum;
+        }
+    }
+}
 
 public sealed record OverlayArea(string Id, WorldPoint Center, double Radius, IReadOnlyList<string> Portals, string Layer);
 
+public sealed record OverlayLayerInfo(string Name, string Dir, bool Exists, IReadOnlyList<string> Files,
+                                      int Avoid, int Links, int NoMesh, int PortalAvoidOff, int AtlasOps);
+
+internal sealed record AtlasOpFile(string Layer, string Kind, string File, IReadOnlyList<JsonObject> Ops);
+
 public sealed class NavOverlay
 {
-    public static NavOverlay Empty { get; } = new();
+    public static NavOverlay Empty { get; } = new(null, null, null, null, null, null, null);
 
-    public IReadOnlyList<AvoidArea> AvoidAreas { get; } = Array.Empty<AvoidArea>();
-    public IReadOnlyList<ManualLink> Links { get; } = Array.Empty<ManualLink>();
-    public IReadOnlyList<OverlayArea> NoMesh { get; } = Array.Empty<OverlayArea>();
-    public IReadOnlyList<OverlayArea> PortalAvoidOff { get; } = Array.Empty<OverlayArea>();
-    public IReadOnlyList<string> Warnings { get; } = Array.Empty<string>();
+    private NavOverlay(IEnumerable<AvoidArea>? avoid, IEnumerable<ManualLink>? links, IEnumerable<OverlayArea>? noMesh,
+                       IEnumerable<OverlayArea>? portalOff, IEnumerable<string>? warnings,
+                       IEnumerable<OverlayLayerInfo>? layers, IEnumerable<AtlasOpFile>? atlas)
+    {
+        AvoidAreas = (avoid ?? Array.Empty<AvoidArea>()).ToList();
+        Links = (links ?? Array.Empty<ManualLink>()).ToList();
+        NoMesh = (noMesh ?? Array.Empty<OverlayArea>()).ToList();
+        PortalAvoidOff = (portalOff ?? Array.Empty<OverlayArea>()).ToList();
+        Warnings = (warnings ?? Array.Empty<string>()).ToList();
+        Layers = (layers ?? Array.Empty<OverlayLayerInfo>()).ToList();
+        AtlasFiles = (atlas ?? Array.Empty<AtlasOpFile>()).ToList();
+    }
 
-    public static NavOverlay Load(NavDataLocation loc) => Empty;
+    public IReadOnlyList<AvoidArea> AvoidAreas { get; }
+    public IReadOnlyList<ManualLink> Links { get; }
+    public IReadOnlyList<OverlayArea> NoMesh { get; }
+    public IReadOnlyList<OverlayArea> PortalAvoidOff { get; }
+    public IReadOnlyList<string> Warnings { get; }
+    public IReadOnlyList<OverlayLayerInfo> Layers { get; }
+    internal IReadOnlyList<AtlasOpFile> AtlasFiles { get; }
+
+    public static NavOverlay Create(IEnumerable<AvoidArea>? avoid = null, IEnumerable<ManualLink>? links = null,
+                                    IEnumerable<OverlayArea>? noMesh = null, IEnumerable<OverlayArea>? portalAvoidOff = null) =>
+        new(avoid, links, noMesh, portalAvoidOff, null, null, null);
+
+    public static NavOverlay Load(NavDataLocation loc)
+    {
+        var warnings = new List<string>();
+        var avoid = new List<AvoidArea>();
+        var links = new List<ManualLink>();
+        var noMesh = new List<OverlayArea>();
+        var off = new List<OverlayArea>();
+        var infos = new List<OverlayLayerInfo>();
+        var atlas = new List<AtlasOpFile>();
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var layer in loc.Layers)
+        {
+            var exists = !string.IsNullOrEmpty(layer.Dir) && Directory.Exists(layer.Dir);
+            var files = new List<string>();
+            var counts = new int[5];
+            if (exists)
+            {
+                var disables = new List<string>();
+                foreach (var name in new[] { "avoid", "links" })
+                {
+                    var path = Path.Combine(layer.Dir, "geometry", name + ".json");
+                    var root = ReadSchema(path, name, warnings);
+                    if (root == null)
+                        continue;
+                    files.Add(Path.GetRelativePath(layer.Dir, path).Replace('\\', '/'));
+                    if (root["entries"] is not JsonArray entries)
+                    {
+                        warnings.Add($"{path}: no entries list");
+                        continue;
+                    }
+
+                    foreach (var node in entries)
+                    {
+                        if (node is not JsonObject e)
+                        {
+                            warnings.Add($"{path}: entry is not an object");
+                            continue;
+                        }
+
+                        var id = Str(e["id"]);
+                        if (string.IsNullOrEmpty(id))
+                        {
+                            warnings.Add($"{path}: entry without id skipped");
+                            continue;
+                        }
+
+                        if (Str(e["op"]) == "disable")
+                        {
+                            disables.Add(id);
+                            continue;
+                        }
+
+                        if (seen.TryGetValue(id, out var first))
+                        {
+                            warnings.Add($"{path}: duplicate id {id} (also in {first}) skipped");
+                            continue;
+                        }
+
+                        try
+                        {
+                            var added = name == "avoid"
+                                ? AddAvoid(e, id, layer.Name, avoid, off)
+                                : AddLink(e, id, layer.Name, links, noMesh, off, warnings);
+                            if (!added)
+                                continue;
+                            seen[id] = path;
+                        }
+                        catch (Exception ex) when (ex is FormatException or InvalidOperationException or KeyNotFoundException or ArgumentException)
+                        {
+                            warnings.Add($"{path}: entry {id} skipped: {ex.Message}");
+                        }
+                    }
+                }
+
+                foreach (var id in disables)
+                {
+                    var removed = avoid.RemoveAll(a => a.Id == id) + links.RemoveAll(l => l.Id == id)
+                                  + noMesh.RemoveAll(a => a.Id == id) + off.RemoveAll(a => a.Id == id);
+                    if (removed == 0)
+                        warnings.Add($"overlay-unmatched: disable {id} ({layer.Name})");
+                    seen.Remove(id);
+                }
+
+                var atlasDir = Path.Combine(layer.Dir, "atlas");
+                if (Directory.Exists(atlasDir))
+                {
+                    foreach (var path in Directory.EnumerateFiles(atlasDir, "*.json").OrderBy(p => p, StringComparer.Ordinal))
+                    {
+                        if (path.EndsWith(".proposed.json", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        var root = ReadSchema(path, null, warnings);
+                        if (root == null)
+                            continue;
+                        var kind = SchemaKind(root)!;
+                        if (kind is not ("locations" or "portals" or "recalls" or "townnet" or "teleports"))
+                        {
+                            warnings.Add($"{path}: schema kind {kind} is not an Atlas file");
+                            continue;
+                        }
+
+                        var ops = new List<JsonObject>();
+                        if (root["ops"] is JsonArray arr)
+                            ops.AddRange(arr.OfType<JsonObject>());
+                        else if (kind != "townnet")
+                            warnings.Add($"{path}: no ops list");
+                        atlas.Add(new AtlasOpFile(layer.Name, kind, path, ops));
+                        files.Add(Path.GetRelativePath(layer.Dir, path).Replace('\\', '/'));
+                        counts[4] += ops.Count;
+                    }
+                }
+            }
+
+            infos.Add(new OverlayLayerInfo(layer.Name, layer.Dir, exists, files, 0, 0, 0, 0, counts[4]));
+        }
+
+        for (var i = 0; i < infos.Count; i++)
+        {
+            var name = infos[i].Name;
+            infos[i] = infos[i] with
+            {
+                Avoid = avoid.Count(a => a.Layer == name), Links = links.Count(l => l.Layer == name),
+                NoMesh = noMesh.Count(a => a.Layer == name), PortalAvoidOff = off.Count(a => a.Layer == name),
+            };
+        }
+
+        return new NavOverlay(avoid, links, noMesh, off, warnings, infos, atlas);
+    }
+
+    private static string? SchemaKind(JsonObject root)
+    {
+        var m = Regex.Match(Str(root["schema"]) ?? "", @"^redox-navoverlay/([a-z]+)/(\d+)$");
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    private static JsonObject? ReadSchema(string path, string? expectKind, List<string> warnings)
+    {
+        if (!File.Exists(path))
+            return null;
+        JsonObject? root;
+        try
+        {
+            root = JsonNode.Parse(File.ReadAllText(path), null,
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"{path}: unreadable: {e.Message}");
+            return null;
+        }
+
+        if (root == null)
+        {
+            warnings.Add($"{path}: not a JSON object");
+            return null;
+        }
+
+        var m = Regex.Match(Str(root["schema"]) ?? "", @"^redox-navoverlay/([a-z]+)/(\d+)$");
+        if (!m.Success || (expectKind != null && m.Groups[1].Value != expectKind))
+        {
+            warnings.Add($"{path}: schema is not redox-navoverlay/{expectKind ?? "<kind>"}/1: skipped");
+            return null;
+        }
+
+        if (m.Groups[2].Value != "1")
+        {
+            warnings.Add($"{path}: schema major {m.Groups[2].Value} is not understood: skipped");
+            return null;
+        }
+
+        return root;
+    }
+
+    private static bool AddAvoid(JsonObject e, string id, string layer, List<AvoidArea> avoid, List<OverlayArea> off)
+    {
+        var kind = Str(e["kind"]) ?? "";
+        var shape = Str(e["shape"]);
+        var use = Str(e["use"]) ?? "both";
+        (double Min, double Max)? zr = null;
+        if (e["zRange"] is JsonArray z && z.Count == 2 && Num(z[0]) is { } z0 && Num(z[1]) is { } z1)
+            zr = (z0, z1);
+
+        WorldPoint center;
+        double radius;
+        List<(double X, double Y)>? poly = null;
+        if (shape == "circle")
+        {
+            center = Pos(e["at"]);
+            radius = Num(e["radius"]) ?? throw new FormatException("radius missing");
+            if (radius <= 0)
+                throw new FormatException("radius must be positive");
+        }
+        else if (shape == "polygon")
+        {
+            var lb = Convert.ToInt32(Str(e["lb"]) ?? throw new FormatException("lb missing"), 16);
+            var ox = (lb >> 8) * WorldPoint.LandblockMeters;
+            var oy = (lb & 0xFF) * WorldPoint.LandblockMeters;
+            poly = new List<(double X, double Y)>();
+            foreach (var p in e["points"]!.AsArray())
+                poly.Add((ox + Num(p![0])!.Value, oy + Num(p[1])!.Value));
+            if (poly.Count < 3)
+                throw new FormatException("polygon needs 3 points");
+            var cx = poly.Average(p => p.X);
+            var cy = poly.Average(p => p.Y);
+            center = new WorldPoint(cx, cy, double.NaN);
+            radius = poly.Max(p => Math.Sqrt((p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy)));
+        }
+        else
+        {
+            throw new FormatException("shape must be circle or polygon");
+        }
+
+        var names = (e["names"] as JsonArray)?.Select(n => Str(n) ?? "").Where(n => n.Length > 0).ToList() ?? new List<string>();
+        if (kind == "portal-avoid-off")
+        {
+            off.Add(new OverlayArea(id, center, radius, names.Count > 0 ? names : new List<string> { "*" }, layer));
+            return true;
+        }
+
+        avoid.Add(new AvoidArea(id, kind, center, radius, poly, zr, use != "steer", names, layer));
+        return true;
+    }
+
+    private static bool AddLink(JsonObject e, string id, string layer, List<ManualLink> links, List<OverlayArea> noMesh,
+                                List<OverlayArea> off, List<string> warnings)
+    {
+        var kind = Str(e["kind"]);
+        switch (kind)
+        {
+            case "link":
+            {
+                var mode = Str(e["mode"]) ?? "straight";
+                var pts = new List<WorldPoint>();
+                if (mode == "straight")
+                {
+                    pts.Add(Pos(e["from"]));
+                    pts.Add(Pos(e["to"]));
+                }
+                else if (mode == "proven")
+                {
+                    foreach (var p in e["points"]!.AsArray())
+                        pts.Add(Pos(p));
+                    if (pts.Count < 2)
+                        throw new FormatException("proven link needs 2 points");
+                }
+                else
+                {
+                    throw new FormatException("mode must be straight or proven");
+                }
+
+                var cf = Num(e["costFactor"]) ?? 1.0;
+                if (cf <= 0)
+                    throw new FormatException("costFactor must be positive");
+                links.Add(new ManualLink(id, pts, e["bidirectional"]?.GetValueKind() == JsonValueKind.True, layer, cf));
+                return true;
+            }
+            case "nomesh":
+            case "portal-avoid-off":
+            {
+                var center = Pos(e["at"]);
+                var radius = Num(e["radius"]) ?? throw new FormatException("radius missing");
+                var portals = (e["portals"] as JsonArray)?.Select(n => Str(n) ?? "").Where(n => n.Length > 0).ToList() ?? new List<string>();
+                if (kind == "nomesh")
+                {
+                    noMesh.Add(new OverlayArea(id, center, radius, portals, layer));
+                    return true;
+                }
+
+                if (portals.Count == 0)
+                    throw new FormatException("portal-avoid-off needs a portals list");
+                off.Add(new OverlayArea(id, center, radius, portals, layer));
+                return true;
+            }
+            default:
+                warnings.Add($"links: entry {id}: unknown kind {kind}: skipped");
+                return false;
+        }
+    }
+
+    internal static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    internal static double? Num(JsonNode? n)
+    {
+        if (n is not JsonValue v || v.GetValueKind() != JsonValueKind.Number)
+            return null;
+        return double.Parse(v.ToJsonString(), CultureInfo.InvariantCulture);
+    }
+
+    internal static WorldPoint Pos(JsonNode? n)
+    {
+        if (n is not JsonObject o)
+            throw new FormatException("Pos must be an object");
+        var cell = Str(o["cell"]) ?? throw new FormatException("Pos needs a cell");
+        var c = uint.Parse(cell, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        return WorldPoint.FromCell(c, Num(o["x"]) ?? throw new FormatException("Pos needs x"),
+            Num(o["y"]) ?? throw new FormatException("Pos needs y"), Num(o["z"]) ?? 0.0);
+    }
 }
 
 public sealed class NavAtlas
@@ -34,21 +369,34 @@ public sealed class NavAtlas
 
     public IReadOnlyList<MapPortal> Portals { get; }
 
-    private NavAtlas(Atlas? raw, IReadOnlyList<MapPortal> portals)
+    public IReadOnlyList<string> Warnings { get; }
+
+    private NavAtlas(Atlas? raw, IReadOnlyList<MapPortal> portals, IReadOnlyList<string> warnings)
     {
         Raw = raw;
         Portals = portals;
+        Warnings = warnings;
     }
 
-    public static NavAtlas Empty { get; } = new(null, Array.Empty<MapPortal>());
+    public static NavAtlas Empty { get; } = new(null, Array.Empty<MapPortal>(), Array.Empty<string>());
 
     public static NavAtlas Load(NavDataLocation loc, NavOverlay overlay)
     {
         var path = loc.Dir == null ? null : Path.Combine(loc.Dir, "locations.json");
-        if (path == null || !File.Exists(path))
+        Atlas? atlas = path != null && File.Exists(path) ? Atlas.Load(path) : null;
+        var warnings = new List<string>();
+        var ops = overlay.AtlasFiles.Where(f => f.Kind is "locations" or "portals").ToList();
+        if (atlas == null && ops.Count == 0)
             return Empty;
 
-        var atlas = Atlas.Load(path);
+        var portals = ops.Count == 0 && atlas != null
+            ? BasePortals(atlas)
+            : AtlasMerge.Merge(atlas, ops, warnings);
+        return new NavAtlas(atlas, portals, warnings);
+    }
+
+    private static List<MapPortal> BasePortals(Atlas atlas)
+    {
         var portals = new List<MapPortal>();
         foreach (var l in atlas.Locations)
         {
@@ -58,6 +406,248 @@ public sealed class NavAtlas
             portals.Add(new MapPortal(WorldPoint.FromNav(l.Ew, l.Ns), null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null));
         }
 
-        return new NavAtlas(atlas, portals);
+        return portals;
+    }
+}
+
+internal static class AtlasMerge
+{
+    private static readonly string[] Confidence = { "observed", "manual", "nav", "wiki", "retail" };
+    private static readonly string[] Low = { "wiki", "retail" };
+
+    public static List<MapPortal> Merge(Atlas? atlas, IReadOnlyList<AtlasOpFile> files, List<string> warnings)
+    {
+        var recs = new List<JsonObject>();
+        if (atlas != null)
+        {
+            foreach (var l in atlas.Locations)
+            {
+                var r = new JsonObject
+                {
+                    ["name"] = l.Name, ["type"] = l.Type, ["cell"] = l.Cell, ["ns"] = l.Ns, ["ew"] = l.Ew,
+                    ["wcid"] = (double)l.Wcid, ["minLevel"] = l.MinLevel, ["maxLevel"] = l.MaxLevel, ["_onmap"] = l.OnMap,
+                };
+                if (l.HasDest && l.DestOnMap)
+                    r["dest"] = new JsonObject { ["ns"] = l.DestNs, ["ew"] = l.DestEw };
+                recs.Add(r);
+            }
+        }
+
+        foreach (var layer in files.Select(f => f.Layer).Distinct())
+        {
+            var ops = files.Where(f => f.Layer == layer)
+                .SelectMany(f => f.Ops.Select(o => f.Kind == "portals" ? FromPortalOp(o) : o)).ToList();
+            foreach (var kind in new[] { "remove", "override", "add" })
+            {
+                foreach (var op in ops.Where(o => OpName(o) == kind && o["disabled"]?.GetValueKind() != JsonValueKind.True))
+                {
+                    var id = NavOverlay.Str(op["id"]);
+                    if (kind == "add")
+                    {
+                        Add(recs, op, layer, warnings);
+                        continue;
+                    }
+
+                    var match = op["match"] as JsonObject;
+                    if (match == null)
+                    {
+                        warnings.Add($"overlay-bad-op: {id} has no match");
+                        continue;
+                    }
+
+                    var hits = recs.Where(r => Matches(r, match)).ToList();
+                    if (hits.Count == 0)
+                    {
+                        warnings.Add($"overlay-unmatched: {id}");
+                        continue;
+                    }
+
+                    if (hits.Count > 1 && match["all"]?.GetValueKind() != JsonValueKind.True)
+                    {
+                        warnings.Add($"overlay-multiple-match: {id} ({hits.Count})");
+                        continue;
+                    }
+
+                    foreach (var r in hits)
+                    {
+                        if (kind == "remove")
+                        {
+                            recs.Remove(r);
+                            continue;
+                        }
+
+                        if (op["set"] is JsonObject set)
+                            foreach (var (k, v) in set)
+                                r[k] = v?.DeepClone();
+                        r["_layer"] = layer;
+                        r["_op"] = id;
+                        r["_onmap"] = true;
+                    }
+                }
+            }
+        }
+
+        var portals = new List<MapPortal>();
+        foreach (var r in recs)
+        {
+            if (!string.Equals(NavOverlay.Str(r["type"]), "Portal", StringComparison.Ordinal))
+                continue;
+            if (r["_onmap"] is JsonValue ov && ov.TryGetValue<bool>(out var onMap) && !onMap)
+                continue;
+            if (!TryWorld(r, out var wx, out var wy))
+                continue;
+            var cell = CellOf(r);
+            var dest = r["dest"] is JsonObject d && TryWorld(d, out var dx, out var dy) ? new WorldPoint(dx, dy) : (WorldPoint?)null;
+            portals.Add(new MapPortal(new WorldPoint(wx, wy, cell?.Z ?? double.NaN), cell, NavOverlay.Str(r["name"]) ?? "", dest,
+                (int)(NavOverlay.Num(r["minLevel"]) ?? 0), (int)(NavOverlay.Num(r["maxLevel"]) ?? 0),
+                NavOverlay.Str(r["_layer"]) ?? "base", NavOverlay.Str(r["_op"])));
+        }
+
+        return portals;
+    }
+
+    private static string? OpName(JsonObject o) => NavOverlay.Str(o["op"]);
+
+    private static JsonObject FromPortalOp(JsonObject op)
+    {
+        if (OpName(op) != "add" || op["entry"] is not JsonObject e)
+            return op;
+        var n = (JsonObject)op.DeepClone();
+        var entry = (JsonObject)e.DeepClone();
+        entry["type"] = "Portal";
+        if (entry["src"] is JsonObject src)
+        {
+            foreach (var k in new[] { "cell", "x", "y", "z" })
+                if (src[k] != null)
+                    entry[k] = src[k]!.DeepClone();
+            entry.Remove("src");
+        }
+
+        if (entry["dst"] is JsonObject dst)
+        {
+            entry["dest"] = dst.DeepClone();
+            entry.Remove("dst");
+        }
+
+        n["entry"] = entry;
+        return n;
+    }
+
+    private static CellPos? CellOf(JsonObject r)
+    {
+        var cell = NavOverlay.Str(r["cell"]);
+        if (string.IsNullOrEmpty(cell) || NavOverlay.Num(r["x"]) is not { } x || NavOverlay.Num(r["y"]) is not { } y
+            || !uint.TryParse(cell, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var c))
+            return null;
+        return new CellPos(c, x, y, NavOverlay.Num(r["z"]) ?? 0);
+    }
+
+    internal static bool TryWorld(JsonObject r, out double x, out double y)
+    {
+        x = y = 0;
+        var cell = NavOverlay.Str(r["cell"]);
+        var cx = NavOverlay.Num(r["x"]);
+        var cy = NavOverlay.Num(r["y"]);
+        uint c = 0;
+        var cellOk = !string.IsNullOrEmpty(cell) && uint.TryParse(cell, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out c);
+        if (cx != null && cy != null && cellOk && !Cells.IsIndoor(c))
+        {
+            var p = WorldPoint.FromCell(c, cx.Value, cy.Value, 0);
+            (x, y) = (p.X, p.Y);
+            return true;
+        }
+
+        if (NavOverlay.Num(r["ns"]) is { } ns && NavOverlay.Num(r["ew"]) is { } ew)
+        {
+            var p = WorldPoint.FromNav(ew, ns);
+            (x, y) = (p.X, p.Y);
+            return true;
+        }
+
+        if (cx != null && cy != null && cellOk)
+        {
+            var p = WorldPoint.FromCell(c, cx.Value, cy.Value, 0);
+            (x, y) = (p.X, p.Y);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool Matches(JsonObject rec, JsonObject m)
+    {
+        foreach (var (k, v) in m)
+        {
+            switch (k)
+            {
+                case "guid":
+                    if (!string.Equals(NavOverlay.Str(rec["guid"]) ?? "", NavOverlay.Str(v) ?? "", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    break;
+                case "type":
+                case "name":
+                    if (!string.Equals(NavOverlay.Str(rec[k]) ?? "", NavOverlay.Str(v) ?? "", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    break;
+                case "name~":
+                    if (!Regex.IsMatch(NavOverlay.Str(rec["name"]) ?? "", NavOverlay.Str(v) ?? "", RegexOptions.IgnoreCase))
+                        return false;
+                    break;
+                case "spell":
+                case "wcid":
+                    if (NavOverlay.Num(rec[k]) != NavOverlay.Num(v))
+                        return false;
+                    break;
+                case "near":
+                    if (v is not JsonObject near || !TryWorld(rec, out var rx, out var ry))
+                        return false;
+                    var n = NavOverlay.Pos(near);
+                    var radius = NavOverlay.Num(m["radius"]) ?? 5;
+                    if (Math.Sqrt((rx - n.X) * (rx - n.X) + (ry - n.Y) * (ry - n.Y)) > radius)
+                        return false;
+                    break;
+            }
+        }
+
+        return true;
+    }
+
+    private static void Add(List<JsonObject> recs, JsonObject op, string layer, List<string> warnings)
+    {
+        var id = NavOverlay.Str(op["id"]);
+        if (op["entry"] is not JsonObject entry)
+        {
+            warnings.Add($"overlay-bad-op: add {id} has no entry");
+            return;
+        }
+
+        var e = (JsonObject)entry.DeepClone();
+        var conf = NavOverlay.Str(op["confidence"]) ?? "manual";
+        var haveP = TryWorld(e, out var px, out var py);
+        foreach (var r in recs.ToList())
+        {
+            if (!haveP || !TryWorld(r, out var rx, out var ry))
+                continue;
+            if (!string.Equals(NavOverlay.Str(r["name"]), NavOverlay.Str(e["name"]), StringComparison.OrdinalIgnoreCase)
+                || NavOverlay.Str(r["type"]) != NavOverlay.Str(e["type"])
+                || Math.Sqrt((px - rx) * (px - rx) + (py - ry) * (py - ry)) > 2.0)
+                continue;
+            var old = NavOverlay.Str(r["_confidence"]);
+            if (old != null && Low.Contains(old) && Array.IndexOf(Confidence, conf) < Array.IndexOf(Confidence, old))
+            {
+                recs.Remove(r);
+                warnings.Add($"replaced {old} seed {NavOverlay.Str(r["_op"])} by {id}");
+                break;
+            }
+
+            warnings.Add($"duplicate add skipped: {id}");
+            return;
+        }
+
+        e["_layer"] = layer;
+        e["_op"] = id;
+        e["_confidence"] = conf;
+        e["_onmap"] = true;
+        recs.Add(e);
     }
 }

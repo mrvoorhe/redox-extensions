@@ -51,6 +51,12 @@ public sealed class NavData : IDisposable
 
     public IReadOnlyList<ManualLink> ManualLinks => Overlay.Links;
 
+    public void SetOverlay(NavOverlay overlay)
+    {
+        Overlay = overlay;
+        Atlas = NavAtlas.Load(Location, overlay);
+    }
+
     public static NavData Open(NavDataLocation loc, NavDataOpenOptions? options = null)
     {
         options ??= new NavDataOpenOptions();
@@ -78,6 +84,7 @@ public sealed class NavData : IDisposable
         if (options.LoadAtlas)
             data.Atlas = NavAtlas.Load(loc, data.Overlay);
         data._warnings.AddRange(data.Overlay.Warnings);
+        data._warnings.AddRange(data.Atlas.Warnings);
         return data;
     }
 

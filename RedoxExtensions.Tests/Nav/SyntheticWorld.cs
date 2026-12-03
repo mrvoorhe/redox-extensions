@@ -80,11 +80,12 @@ public sealed class SyntheticWorld : IDisposable
         return new SyntheticWorld(dir);
     }
 
-    public NavData Open(string mode = "full")
+    public NavData Open(string mode = "full", IReadOnlyList<OverlayLayer>? layers = null)
     {
         var location = new NavDataLocation(_dir, "test", null, null, NavDataState.Ok, mode, null, "ilt", null,
-            Array.Empty<OverlayLayer>(), Array.Empty<string>());
-        return NavData.Open(location, new NavDataOpenOptions { LoadGraph = false, LoadAtlas = false, LoadOverlays = false });
+            layers ?? Array.Empty<OverlayLayer>(), Array.Empty<string>());
+        var overlays = layers != null;
+        return NavData.Open(location, new NavDataOpenOptions { LoadGraph = false, LoadAtlas = overlays, LoadOverlays = overlays });
     }
 
     public void Dispose()
