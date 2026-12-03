@@ -121,6 +121,16 @@ public partial class Cli
           nav where                    Where the NavData, overlays and server were found (JSON)
           nav check                    nav where, plus the resolution trail, the set id and a graph/tile
                                        agreement sample; exit 1 on any problem
+          nav emit --request <file|-> | <from> <to> [--via <pt>]... [--type once|circular|linear]
+                   [--avoid <pt>,<r>]... [--clearance M] [--open-spacing M] [--near-spacing M] [--tight-spacing M]
+                   [--arrive M] [--portal-radius 5,3.5,2.5] [--max-detour R] [--no-avoid-portals]
+                   [--target-portal <name> --portal-at <pt>] [--accept codes] [--mode auto|direct|graph]
+                                       Generate a VT nav as JSON from a request (points: nav:<ew>,<ns>[,<z>],
+                                       cell:<hex>,<x>,<y>,<z>, map:<ns>N,<ew>E).  A JSON array is a batch.
+                                       Exit 1 on validation errors (JSON still printed), 2 on a bad request.
+          nav validate --points <file|-> [--type once|circular|linear] [--target-portal <pt>] [--builder-prefix aF]
+                                       Check nav nodes (JSON) against the mesh: off-mesh points, blocked segments,
+                                       portals, stub tiles, /re in aF builders, spacing
                                        (nav takes [--navdata <dir>] [--overlay <dir>] [--server <name>] [--no-learned])
 
         If exactly one client has the bridge enabled it's used automatically.
@@ -806,7 +816,26 @@ public partial class Cli
             ["--portals"] = "portals",
             ["--wall"] = "wall",
             ["--format"] = "format",
+            ["--request"] = "request",
+            ["--base-dir"] = "base-dir",
+            ["--accept"] = "accept",
+            ["--via"] = "via",
+            ["--avoid"] = "avoid",
+            ["--type"] = "type",
+            ["--clearance"] = "clearance",
+            ["--open-spacing"] = "open-spacing",
+            ["--near-spacing"] = "near-spacing",
+            ["--tight-spacing"] = "tight-spacing",
+            ["--arrive"] = "arrive",
+            ["--portal-radius"] = "portal-radius",
+            ["--max-detour"] = "max-detour",
+            ["--target-portal"] = "target-portal",
+            ["--portal-at"] = "portal-at",
+            ["--points"] = "points",
+            ["--builder-prefix"] = "builder-prefix",
         };
+
+        private static readonly HashSet<string> RepeatedOptions = new() { "via", "avoid" };
 
         private static readonly Dictionary<string, string> FlagNames = new()
         {
@@ -815,6 +844,9 @@ public partial class Cli
             ["--strict-lock"] = "strict-lock",
             ["--into-portal"] = "into-portal",
             ["--no-guard"] = "no-guard",
+            ["--no-avoid-portals"] = "no-avoid-portals",
+            ["--allow-plan"] = "allow-plan",
+            ["--json"] = "json",
         };
 
         private readonly Dictionary<string, string> _options = new();
@@ -833,7 +865,10 @@ public partial class Cli
                 {
                     if (i + 1 >= args.Length)
                         throw new ArgumentException($"{arg} needs a value");
-                    result._options[name] = args[++i];
+                    var value = args[++i];
+                    result._options[name] = RepeatedOptions.Contains(name) && result._options.TryGetValue(name, out var earlier)
+                        ? earlier + "\n" + value
+                        : value;
                 }
                 else if (result.Command != "raw" && FlagNames.TryGetValue(arg, out var flag))
                 {

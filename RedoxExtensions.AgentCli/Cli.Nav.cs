@@ -21,7 +21,7 @@ public partial class Cli
     {
         if (parsed.Positionals.Count == 0)
         {
-            this._err.WriteLine("Usage: rectl nav path|info|where|check ...  Run 'rectl help'.");
+            this._err.WriteLine("Usage: rectl nav path|info|where|check|emit|validate ...  Run 'rectl help'.");
             return ExitUsage;
         }
 
@@ -35,6 +35,8 @@ public partial class Cli
                 "info" => this.NavInfo(parsed, rest),
                 "where" => this.NavWhere(parsed),
                 "check" => this.NavCheck(parsed),
+                "emit" => this.NavEmitCommand(parsed, rest),
+                "validate" => this.NavValidateCommand(parsed),
                 _ => this.UnknownCommand("nav " + sub),
             };
         }
@@ -45,22 +47,22 @@ public partial class Cli
         }
     }
 
-    private NavDataLocation NavResolve(Arguments parsed, out string why)
+    private NavDataLocation NavResolve(Arguments parsed, out string why, bool noLearned = false)
     {
         var options = new NavDataOptions
         {
             NavDataDir = parsed.Get("navdata"),
             OverlayDir = parsed.Get("overlay"),
             Server = parsed.Get("server"),
-            UseLearned = !parsed.Has("no-learned"),
+            UseLearned = !noLearned && !parsed.Has("no-learned"),
             StrictLock = parsed.Has("strict-lock"),
         };
         return NavDataLocator.Resolve(options, name => this._getEnv(name), out why);
     }
 
-    private NavData NavOpen(Arguments parsed, out NavDataLocation location)
+    private NavData NavOpen(Arguments parsed, out NavDataLocation location, bool noLearned = false)
     {
-        location = this.NavResolve(parsed, out var why);
+        location = this.NavResolve(parsed, out var why, noLearned);
         if (location.State == NavDataState.NotInstalled || location.Dir == null)
             throw new NavDataException($"NavData not found.  Tried: {why}.  Fix: py meta-tools/navdata.py install, or pass --navdata <dir>.");
         return NavData.Open(location);
