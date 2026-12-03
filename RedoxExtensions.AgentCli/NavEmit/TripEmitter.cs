@@ -24,8 +24,7 @@ internal sealed class TripEmitter
         var result = new EmitResult();
         var o = request.Options;
         var shaperOptions = o.Shaper;
-        var nav = new EmitNav { RouteType = request.Type };
-        result.Navs.Add(nav);
+        var nav = NewNav(result, request.Type);
 
         WorldPoint Resolve(string text, string what)
         {
@@ -45,7 +44,7 @@ internal sealed class TripEmitter
                 var p = Resolve(a.At, "avoid");
                 return new AvoidCircle(p.X, p.Y, a.RadiusM, AvoidKind.Other, a.Why, true);
             }).ToList();
-        WorldPoint? targetPortal = o.TargetPortalAt.Length > 0 ? Resolve(o.TargetPortalAt, "target portal") : null;
+        WorldPoint? requestPortal = o.TargetPortalAt.Length > 0 ? Resolve(o.TargetPortalAt, "target portal") : null;
 
         var mode = o.Mode switch
         {
@@ -54,11 +53,11 @@ internal sealed class TripEmitter
             _ => PathMode.Auto,
         };
 
-        PathOptions MakeOptions(PortalPolicy policy, double radius) => new()
+        Func<PortalPolicy, double, PathOptions> MakeOptions(WorldPoint? target) => (policy, radius) => new PathOptions
         {
             Mode = mode,
             Portals = policy,
-            TargetPortal = targetPortal,
+            TargetPortal = target,
             PortalRadius = radius > 0 ? radius : new PathOptions().PortalRadius,
             Avoid = circles,
             WallClearance = o.ClearanceM,
@@ -66,17 +65,21 @@ internal sealed class TripEmitter
             Guard = DetourGuard.None,
         };
 
-        var current = Resolve(request.Start, "start");
-        foreach (var leg in request.Legs)
+        WorldPoint? current = request.Start.Length > 0 ? Resolve(request.Start, "start") : null;
+        var tightHead = 0.0;
+
+        WorldPoint Need(WorldPoint? at, LegSpec leg) =>
+            at ?? throw new RequestException($"leg {leg.Index}: {leg.Kind} leg has no start point; set 'start', 'from', or the previous teleport's 'arrive'");
+
+        void Walk(LegSpec leg, LegInfo info, WorldPoint from, IReadOnlyList<WorldPoint> stops, WorldPoint? target, double headM, double tailM)
         {
-            var info = new LegInfo { I = leg.Index, Kind = "walk" };
-            nav.Legs.Add(info);
-            var stops = leg.Via.Select(v => Resolve(v, $"leg {leg.Index} via")).Append(Resolve(leg.To, $"leg {leg.Index} to")).ToList();
+            var here = from;
             var lenTotal = 0.0;
             var straightTotal = 0.0;
-            foreach (var stop in stops)
+            for (var s = 0; s < stops.Count; s++)
             {
-                var plan = PortalDetour.Plan(_probe, current, stop, MakeOptions, o.PortalRadiiM, o.MaxDetourRatio, o.AvoidPortals);
+                var stop = stops[s];
+                var plan = PortalDetour.Plan(_probe, here, stop, MakeOptions(target ?? requestPortal), o.PortalRadiiM, o.MaxDetourRatio, o.AvoidPortals);
                 var r = plan.Result;
                 info.Mode = r.Mode;
                 info.PortalsAvoided += r.PortalsAvoided;
@@ -95,44 +98,243 @@ internal sealed class TripEmitter
                         _ => "no_mesh",
                     };
                     var hint = r.Status == PathStatus.Indoor ? "; use a proven or manual leg" : "";
-                    var at = current.ToNav();
-                    result.Findings.Add(new Finding("error", code, 0, nav.Nodes.Count, at.Ew, at.Ns, $"leg {leg.Index}: {r.Status} {r.Note}{hint}".TrimEnd()));
+                    var at = here.ToNav();
+                    result.Findings.Add(new Finding("error", code, result.Navs.Count - 1, nav.Nodes.Count, at.Ew, at.Ns, $"leg {leg.Index}: {r.Status} {r.Note}{hint}".TrimEnd()));
                     if (!r.HasPath)
                     {
-                        current = stop;
+                        here = stop;
                         continue;
                     }
                 }
 
                 if (plan.DetourWarning)
                 {
-                    var at = current.ToNav();
-                    result.Findings.Add(new Finding("warn", "portal_detour", 0, nav.Nodes.Count, at.Ew, at.Ns,
+                    var at = here.ToNav();
+                    result.Findings.Add(new Finding("warn", "portal_detour", result.Navs.Count - 1, nav.Nodes.Count, at.Ew, at.Ns,
                         $"leg {leg.Index}: {(plan.RadiusM is { } rr ? $"radius {rr:F1} m used, " : "no avoid radius qualified, ")}{r.Length2D:F0} m against {plan.OffLengthM:F0} m with portals ignored"));
                 }
 
-                AppendLeg(nav, r, plan.RadiusM, shaperOptions, targetPortal, result);
-                current = stop;
+                AppendLeg(nav, r, plan.RadiusM, shaperOptions, target ?? requestPortal, s == 0 ? headM : 0, s == stops.Count - 1 ? tailM : 0);
+                here = stop;
             }
 
             info.LenM = lenTotal;
             info.StraightM = straightTotal;
         }
 
-        if (request.Type == "circular" && nav.Nodes.Count > 2 && Geo.Flat(nav.Nodes[0].At, nav.Nodes[^1].At) < 2.0)
+        void EndNav(string endsWith, string land, WorldPoint? arrive)
+        {
+            nav.EndsWith = endsWith;
+            nav.Land = land;
+            if (request.SplitAtTeleports)
+                nav = NewNav(result, request.Type);
+            current = arrive;
+            tightHead = 0;
+        }
+
+        WorldPoint? Arrive(LegSpec leg) => leg.Arrive.Length > 0 ? Resolve(leg.Arrive, $"leg {leg.Index} arrive") : null;
+
+        double GroundZ(WorldPoint p, double hint = double.NaN) =>
+            double.IsNaN(p.Z) ? (double.IsNaN(_probe.HeightAt(p, hint)) ? 0 : _probe.HeightAt(p, hint)) : p.Z;
+
+        foreach (var leg in request.Legs)
+        {
+            var info = new LegInfo { I = leg.Index, Kind = leg.Kind };
+            nav.Legs.Add(info);
+            switch (leg.Kind)
+            {
+                case "walk":
+                {
+                    var from = leg.From.Length > 0 ? Resolve(leg.From, $"leg {leg.Index} from") : Need(current, leg);
+                    var stops = leg.Via.Select(v => Resolve(v, $"leg {leg.Index} via")).Append(Resolve(leg.To, $"leg {leg.Index} to")).ToList();
+                    Walk(leg, info, from, stops, null, tightHead, 0);
+                    tightHead = 0;
+                    current = stops[^1];
+                    break;
+                }
+                case "proven":
+                case "manual":
+                {
+                    var first = nav.Nodes.Count;
+                    foreach (var text in leg.Points)
+                    {
+                        ResolvedPoint rp;
+                        try
+                        {
+                            rp = PointSpec.Parse(text, _place);
+                        }
+                        catch (PointSpecException e)
+                        {
+                            throw new RequestException($"leg {leg.Index}: {e.Message}");
+                        }
+
+                        var at = rp.At with { Z = GroundZ(rp.At) };
+                        var node = new EmitNode { T = "point", At = at, Src = leg.Kind };
+                        if (rp.Cell is { } c && c.IsIndoor)
+                        {
+                            node.Cell = c.Landcell;
+                            node.LocalX = c.X;
+                            node.LocalY = c.Y;
+                        }
+                        else
+                            node.Cell = at.ToOutdoorCell().Landcell;
+                        node.Clear = _probe.Clearance(at, 5);
+                        nav.Nodes.Add(node);
+                    }
+
+                    if (leg.Kind == "manual")
+                    {
+                        var at = nav.Nodes[first].At.ToNav();
+                        result.Findings.Add(new Finding("warn", "manual_leg", result.Navs.Count - 1, first, at.Ew, at.Ns, $"leg {leg.Index}: {leg.Points.Count} manual points are not checked against the mesh"));
+                    }
+
+                    current = nav.Nodes[^1].At;
+                    tightHead = 0;
+                    break;
+                }
+                case "door":
+                {
+                    if (leg.At.Length > 0)
+                    {
+                        var at = Resolve(leg.At, $"leg {leg.Index} at");
+                        Walk(leg, info, Need(current, leg), new[] { at }, null, tightHead, 4.0);
+                        current = at;
+                    }
+
+                    nav.Nodes.Add(new EmitNode { T = "chat", Text = "/ub usel Door" });
+                    nav.Nodes.Add(new EmitNode { T = "pause", Ms = 800 });
+                    tightHead = 4.0;
+                    break;
+                }
+                case "portal":
+                {
+                    var obj = Resolve(leg.Object, $"leg {leg.Index} object");
+                    obj = obj with { Z = GroundZ(obj) };
+                    var first = nav.Nodes.Count;
+                    if (leg.Walk && (current is null || Geo.Flat(current.Value, obj) > leg.StandoffM + 0.5))
+                    {
+                        var stops = leg.Via.Select(v => Resolve(v, $"leg {leg.Index} via")).Append(obj).ToList();
+                        Walk(leg, info, Need(current, leg), stops, obj, tightHead, 0);
+                        StopShort(nav, first, leg.StandoffM, shaperOptions);
+                    }
+
+                    nav.Nodes.Add(new EmitNode { T = "portal", Name = leg.Name, Class = 14, Obj = obj, ObjSrc = leg.ObjectSrc });
+                    if (leg.PauseMs > 0)
+                        nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.PauseMs });
+                    EndNav("portal", leg.Land, Arrive(leg));
+                    break;
+                }
+                case "recall":
+                    if (leg.PrePauseMs > 0)
+                        nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.PrePauseMs });
+                    nav.Nodes.Add(new EmitNode { T = "recall", Spell = leg.Spell });
+                    if (leg.PauseMs > 0)
+                        nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.PauseMs });
+                    EndNav("recall", leg.Land, Arrive(leg));
+                    break;
+                case "gem":
+                    if (leg.PrePauseMs > 0)
+                        nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.PrePauseMs });
+                    nav.Nodes.Add(new EmitNode { T = "chat", Text = "/ub usei " + leg.Item, Tele = true });
+                    if (leg.PauseMs > 0)
+                        nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.PauseMs });
+                    EndNav("gem", leg.Land, Arrive(leg));
+                    break;
+                case "chat":
+                {
+                    var tele = leg.Land.Length > 0 || NavValidator.IsTeleportChat(leg.Text);
+                    nav.Nodes.Add(new EmitNode { T = "chat", Text = leg.Text, Tele = tele });
+                    if (tele && leg.PauseMs > 0)
+                        nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.PauseMs });
+                    if (tele)
+                        EndNav(leg.Text.TrimStart().StartsWith("/ub usei", StringComparison.OrdinalIgnoreCase) ? "gem" : "portal", leg.Land, Arrive(leg));
+                    break;
+                }
+                case "pause":
+                    nav.Nodes.Add(new EmitNode { T = "pause", Ms = leg.Ms });
+                    break;
+            }
+        }
+
+        if (result.Navs.Count > 1 && nav.Nodes.Count == 0)
+            result.Navs.Remove(nav);
+
+        if (result.Navs.Count > 1)
+        {
+            for (var k = 0; k < result.Navs.Count; k++)
+            {
+                result.Navs[k].Suffix = (k + 1).ToString();
+                result.Navs[k].RouteType = "once";
+            }
+        }
+        else if (request.Type == "circular" && nav.Nodes.Count > 2 && nav.Nodes[0].IsPoint && nav.Nodes[^1].IsPoint && Geo.Flat(nav.Nodes[0].At, nav.Nodes[^1].At) < 2.0)
             nav.Nodes.RemoveAt(nav.Nodes.Count - 1);
 
-        FinalizeNodes(nav, shaperOptions, result);
         var validator = new NavValidator(_probe, new ValidatorOptions
         {
             RouteType = request.Type,
             Builder = request.Builder,
-            TargetPortals = targetPortal is { } t ? new[] { t } : Array.Empty<WorldPoint>(),
+            TargetPortals = requestPortal is { } t ? new[] { t } : Array.Empty<WorldPoint>(),
             Shaper = shaperOptions,
         });
-        result.Findings.AddRange(validator.Validate(nav.Nodes));
+        for (var k = 0; k < result.Navs.Count; k++)
+        {
+            FinalizeNodes(result.Navs[k], k, shaperOptions, result);
+            result.Findings.AddRange(validator.Validate(result.Navs[k].Nodes, k));
+        }
+
         result.Findings.Sort(CompareFindings);
         return result;
+    }
+
+    private static EmitNav NewNav(EmitResult result, string routeType)
+    {
+        var nav = new EmitNav { RouteType = routeType };
+        result.Navs.Add(nav);
+        return nav;
+    }
+
+    private void StopShort(EmitNav nav, int startIdx, double standoff, ShaperOptions options)
+    {
+        var idx = Enumerable.Range(startIdx, nav.Nodes.Count - startIdx).Where(i => nav.Nodes[i].IsPoint).ToList();
+        if (idx.Count < 2 || standoff <= 0)
+            return;
+        WorldPoint At(int k) => nav.Nodes[idx[k]].At;
+
+        var remaining = standoff;
+        var keep = 0;
+        var stop = At(0);
+        for (var k = idx.Count - 1; k > 0; k--)
+        {
+            var seg = Geo.Flat(At(k - 1), At(k));
+            if (seg >= remaining && seg > 1e-6)
+            {
+                stop = Geo.Lerp(At(k), At(k - 1), remaining / seg);
+                keep = k;
+                break;
+            }
+
+            remaining -= seg;
+        }
+
+        if (keep == 0)
+        {
+            nav.Nodes.RemoveRange(idx[1], nav.Nodes.Count - idx[1]);
+            return;
+        }
+
+        var before = At(keep - 1);
+        nav.Nodes.RemoveRange(idx[keep], nav.Nodes.Count - idx[keep]);
+        var gap = Geo.Flat(before, stop);
+        if (gap > options.TightSpacingM)
+        {
+            var pre = Geo.Lerp(stop, before, options.TightSpacingM / gap);
+            nav.Nodes.Add(new EmitNode { T = "point", At = pre, Cell = pre.ToOutdoorCell().Landcell, Clear = _probe.Clearance(pre, 5) });
+        }
+
+        var node = new EmitNode { T = "point", At = stop, Cell = stop.ToOutdoorCell().Landcell, Clear = _probe.Clearance(stop, 5) };
+        node.Flags.Add("standoff");
+        nav.Nodes.Add(node);
     }
 
     public static int CompareFindings(Finding a, Finding b)
@@ -144,7 +346,7 @@ internal sealed class TripEmitter
         return c != 0 ? c : string.CompareOrdinal(a.Code, b.Code);
     }
 
-    private void AppendLeg(EmitNav nav, PathResult r, double? radius, ShaperOptions options, WorldPoint? targetPortal, EmitResult result)
+    private void AppendLeg(EmitNav nav, PathResult r, double? radius, ShaperOptions options, WorldPoint? targetPortal, double headM, double tailM)
     {
         var keepOut = new List<AvoidCircle>();
         if (radius is { } rad && r.Corners.Count > 0)
@@ -179,11 +381,12 @@ internal sealed class TripEmitter
             runs[^1].Points.Add(c.At);
         }
 
-        foreach (var (points, src) in runs)
+        for (var ri = 0; ri < runs.Count; ri++)
         {
+            var (points, src) = runs[ri];
             var shaped = points.Count < 2
                 ? points.Select(p => new ShapedPoint(p, _probe.Clearance(p, 5), Array.Empty<string>())).ToList()
-                : shaper.Shape(points, false);
+                : shaper.Shape(points, false, null, ri == 0 ? headM : 0, ri == runs.Count - 1 ? tailM : 0);
             for (var k = 0; k < shaped.Count; k++)
             {
                 var sp = shaped[k];
@@ -196,7 +399,7 @@ internal sealed class TripEmitter
         }
     }
 
-    private void FinalizeNodes(EmitNav nav, ShaperOptions options, EmitResult result)
+    private void FinalizeNodes(EmitNav nav, int navIndex, ShaperOptions options, EmitResult result)
     {
         for (var i = 0; i < nav.Nodes.Count; i++)
         {
@@ -209,7 +412,7 @@ internal sealed class TripEmitter
             foreach (var flag in n.Flags)
             {
                 if (flag is "corner_risk" or "z_guess")
-                    result.Findings.Add(new Finding("warn", flag, 0, i, at.Ew, at.Ns, flag == "corner_risk" ? "arrival chord stays blocked after moving the corner" : "no mesh floor near the interpolated height"));
+                    result.Findings.Add(new Finding("warn", flag, navIndex, i, at.Ew, at.Ns, flag == "corner_risk" ? "arrival chord stays blocked after moving the corner" : "no mesh floor near the interpolated height"));
             }
 
             if (n.Src == "gap" && i > 0 && (Geo.Flat(nav.Nodes[i - 1].At, n.At) <= MaxIgnoredGapM || _probe.Raycast(nav.Nodes[i - 1].At, n.At).Fraction >= 0.999))
@@ -218,7 +421,7 @@ internal sealed class TripEmitter
                 n.Flags.Add("gap_walkable");
             }
             else if (n.Src == "gap")
-                result.Findings.Add(new Finding("error", "gap_straight", 0, i, at.Ew, at.Ns, "straight line over a mesh gap: add a proven or manual leg, or an overlay link"));
+                result.Findings.Add(new Finding("error", "gap_straight", navIndex, i, at.Ew, at.Ns, "straight line over a mesh gap: add a proven or manual leg, or an overlay link"));
         }
     }
 }

@@ -22,11 +22,12 @@ internal sealed record ValidatorOptions
 
 internal sealed class NavValidator
 {
-    private static readonly Regex TeleportChat = new(@"^/ub\s+use[ip]\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex TeleportChat = new(@"^/ub\s+use(?:i|p|lp)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex ReCommand = new(@"^/re(\s|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private const double RayEndToleranceM = 0.3;
+    private static bool FromFile(string src) => src is "proven" or "manual" or "indoor";
     private const double EndPortalExemptM = 5.0;
 
     private readonly IMeshProbe _probe;
@@ -73,9 +74,9 @@ internal sealed class NavValidator
             if (kind is TileKind.Stub or TileKind.Missing or TileKind.NotFetched)
             {
                 var code = kind == TileKind.Stub ? "stub_tile" : "no_mesh";
-                var sev = n.Src is "proven" or "manual" or "indoor" ? "warn" : "error";
+                var sev = FromFile(n.Src) ? "warn" : "error";
                 if (runCode != code)
-                    add(sev, code, i, n.At, $"{kind} tile {n.At.Landblock:X4} (first of a run)");
+                    add(sev, code, i, n.At, $"{kind} tile {(n.Cell != 0 && Cells.IsIndoor(n.Cell) ? Cells.Landblock(n.Cell) : n.At.Landblock):X4} (first of a run)");
                 runCode = code;
                 continue;
             }
@@ -86,13 +87,13 @@ internal sealed class NavValidator
                 continue;
             if (!_probe.Snap(n.At, _o.SnapReach, out var ground))
             {
-                add("error", "off_mesh_point", i, n.At, $"no mesh within {_o.SnapReach:F1} m");
+                add(n.Src == "manual" ? "warn" : "error", "off_mesh_point", i, n.At, $"no mesh within {_o.SnapReach:F1} m");
                 continue;
             }
 
             var d = ground.FlatDistanceTo(n.At);
             if (d > 1.0)
-                add("error", "off_mesh_point", i, n.At, $"{d:F2} m from the mesh");
+                add(n.Src == "manual" ? "warn" : "error", "off_mesh_point", i, n.At, $"{d:F2} m from the mesh");
             else if (d >= 0.05)
                 add("warn", "off_mesh_point", i, n.At, $"{d:F2} m from the mesh");
         }
@@ -130,7 +131,7 @@ internal sealed class NavValidator
 
             var aKind = _probe.TileKindAt(a);
             var bKind = _probe.TileKindAt(b);
-            var checkable = nodes[pi].Src != "indoor" && (n.Cell == 0 || !Cells.IsIndoor(n.Cell)) && aKind == TileKind.Walkable && bKind == TileKind.Walkable;
+            var checkable = !FromFile(nodes[pi].Src) && !FromFile(n.Src) && (n.Cell == 0 || !Cells.IsIndoor(n.Cell)) && aKind == TileKind.Walkable && bKind == TileKind.Walkable;
             if (checkable && n.Src is not ("gap" or "link") && len <= _o.MaxSegmentChecked && len > s.ArriveM)
             {
                 var minClear = Math.Min(_probe.Clearance(a, s.MinSegClearM + 1), _probe.Clearance(b, s.MinSegClearM + 1));

@@ -20,10 +20,14 @@ internal sealed class EmitNode
     public WorldPoint? Obj { get; init; }
     public string ObjSrc { get; init; } = "";
 
+    public bool Tele { get; init; }
+    public double LocalX { get; set; } = double.NaN;
+    public double LocalY { get; set; } = double.NaN;
+
     public bool IsPoint => T == "point";
 
     public bool IsTeleport =>
-        T is "portal" or "recall" || (T == "chat" && NavValidator.IsTeleportChat(Text));
+        Tele || T is "portal" or "recall" || (T == "chat" && NavValidator.IsTeleportChat(Text));
 }
 
 internal sealed record Finding(string Sev, string Code, int Nav, int Node, double Ew, double Ns, string Detail)
@@ -46,10 +50,10 @@ internal sealed class LegInfo
 
 internal sealed class EmitNav
 {
-    public string Suffix { get; init; } = "";
-    public string RouteType { get; init; } = "once";
-    public string EndsWith { get; init; } = "none";
-    public string Land { get; init; } = "";
+    public string Suffix { get; set; } = "";
+    public string RouteType { get; set; } = "once";
+    public string EndsWith { get; set; } = "none";
+    public string Land { get; set; } = "";
     public List<EmitNode> Nodes { get; } = new();
     public List<LegInfo> Legs { get; } = new();
 }

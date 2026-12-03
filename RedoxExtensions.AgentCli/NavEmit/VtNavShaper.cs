@@ -61,14 +61,14 @@ internal sealed class VtNavShaper
         return true;
     }
 
-    public List<ShapedPoint> Shape(IReadOnlyList<WorldPoint> raw, bool circular, List<string>? notes = null)
+    public List<ShapedPoint> Shape(IReadOnlyList<WorldPoint> raw, bool circular, List<string>? notes = null, double tightHeadM = 0, double tightTailM = 0)
     {
         var pts = Clean(raw);
         if (pts.Count < 2)
             return pts.Select(p => new ShapedPoint(p, Clearance(p), Array.Empty<string>())).ToList();
 
         pts = Simplify(pts);
-        var dense = Densify(pts);
+        var dense = Densify(pts, tightHeadM, tightTailM);
         var nodes = dense.Select(d => new Working(d.At, d.Flags)).ToList();
         _arrival.Fix(nodes);
 
@@ -159,14 +159,18 @@ internal sealed class VtNavShaper
         return pts.Where((_, i) => keep[i]).ToList();
     }
 
-    private List<ShapedPoint> Densify(List<WorldPoint> pts)
+    private List<ShapedPoint> Densify(List<WorldPoint> pts, double tightHeadM, double tightTailM)
     {
         var result = new List<ShapedPoint> { new(pts[0], double.NaN, Array.Empty<string>()) };
+        var total = Geo.Length(pts);
+        var offset = 0.0;
         for (var s = 1; s < pts.Count; s++)
         {
             var a = pts[s - 1];
             var b = pts[s];
             var len = Geo.Flat(a, b);
+            var segStart = offset;
+            offset += len;
             var count = (int)Math.Floor(len);
             if (count < 2)
             {
@@ -195,6 +199,8 @@ internal sealed class VtNavShaper
 
                 var c = _probe.Clearance(p, _o.OpenClearM + 1);
                 spacing[k] = c >= _o.OpenClearM ? _o.OpenSpacingM : c >= _o.TightClearM ? _o.NearSpacingM : _o.TightSpacingM;
+                if (segStart + dist <= tightHeadM || total - segStart - dist <= tightTailM)
+                    spacing[k] = _o.TightSpacingM;
             }
 
             for (var k = 1; k < count; k++)

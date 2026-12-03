@@ -11,7 +11,27 @@ internal sealed class RequestException : Exception
     public RequestException(string message) : base(message) { }
 }
 
-internal sealed record LegSpec(int Index, string Kind, string To, IReadOnlyList<string> Via);
+internal sealed record LegSpec(int Index, string Kind)
+{
+    public string To { get; init; } = "";
+    public IReadOnlyList<string> Via { get; init; } = Array.Empty<string>();
+    public string From { get; init; } = "";
+    public string At { get; init; } = "";
+    public IReadOnlyList<string> Points { get; init; } = Array.Empty<string>();
+    public string Name { get; init; } = "";
+    public string Object { get; init; } = "";
+    public string ObjectSrc { get; init; } = "request";
+    public double StandoffM { get; init; } = 3.0;
+    public bool Walk { get; init; } = true;
+    public string Land { get; init; } = "";
+    public string Arrive { get; init; } = "";
+    public int PrePauseMs { get; init; }
+    public int PauseMs { get; init; }
+    public int Spell { get; init; }
+    public string Item { get; init; } = "";
+    public string Text { get; init; } = "";
+    public int Ms { get; init; }
+}
 
 internal sealed record AvoidSpec(string At, double RadiusM, string Why);
 
@@ -46,6 +66,7 @@ internal sealed class NavEmitRequest
     public IReadOnlyList<AvoidSpec> Avoid { get; init; } = Array.Empty<AvoidSpec>();
     public EmitOptions Options { get; init; } = new();
     public string Builder { get; init; } = "";
+    public bool SplitAtTeleports { get; init; } = true;
 
     public static NavEmitRequest Parse(JsonNode node)
     {
@@ -54,8 +75,10 @@ internal sealed class NavEmitRequest
         var type = (string?)o["type"] ?? "once";
         if (type is not ("once" or "circular" or "linear"))
             throw new RequestException($"type '{type}' must be once, circular or linear");
-        if ((string?)o["start"] is not { Length: > 0 } start)
-            throw new RequestException("request has no start point");
+        var start = (string?)o["start"] ?? "";
+        var split = (string?)o["split"] ?? "teleports";
+        if (split is not ("teleports" or "none"))
+            throw new RequestException($"split '{split}' must be teleports or none");
 
         var legs = new List<LegSpec>();
         var legNodes = o["legs"] as JsonArray ?? throw new RequestException("request has no legs");
@@ -65,15 +88,13 @@ internal sealed class NavEmitRequest
             var kind = (string?)leg["kind"] ?? "walk";
             if (!KnownKinds.Contains(kind))
                 throw new RequestException($"leg {i}: unknown kind '{kind}'");
-            if (kind != "walk")
-                throw new RequestException($"leg {i}: kind '{kind}' is not supported yet (single walk legs only)");
-            var to = (string?)leg["to"] ?? throw new RequestException($"leg {i}: walk leg needs 'to'");
-            var via = (leg["via"] as JsonArray)?.Select(v => (string)v!).ToList() ?? new List<string>();
-            legs.Add(new LegSpec(i, kind, to, via));
+            legs.Add(ParseLeg(i, kind, leg));
         }
 
         if (legs.Count == 0)
             throw new RequestException("request has no legs");
+        if (start.Length == 0 && legs[0].Kind == "walk" && legs[0].From.Length == 0)
+            throw new RequestException("request has no start point");
 
         var avoid = new List<AvoidSpec>();
         foreach (var a in o["avoid"] as JsonArray ?? new JsonArray())
@@ -92,7 +113,66 @@ internal sealed class NavEmitRequest
             Avoid = avoid,
             Options = ParseOptions(o["options"] as JsonObject),
             Builder = (string?)o["builder"] ?? "",
+            SplitAtTeleports = split == "teleports",
         };
+    }
+
+    private static LegSpec ParseLeg(int i, string kind, JsonObject leg)
+    {
+        string Str(string key) => (string?)leg[key] ?? "";
+        string Need(string key) => (string?)leg[key] is { Length: > 0 } v ? v : throw new RequestException($"leg {i}: {kind} leg needs '{key}'");
+        List<string> List(string key) => (leg[key] as JsonArray)?.Select(v => (string)v!).ToList() ?? new List<string>();
+        int Int(string key, int fallback) => (int?)leg[key] ?? fallback;
+
+        var land = Str("land");
+        if (land.Length > 0 && !land.StartsWith("landblock:", StringComparison.OrdinalIgnoreCase) && !land.StartsWith("cell:", StringComparison.OrdinalIgnoreCase))
+            throw new RequestException($"leg {i}: land '{land}' must be landblock:<hex> or cell:<hex>");
+
+        var leg0 = new LegSpec(i, kind) { Land = land, Arrive = Str("arrive"), Via = List("via"), From = Str("from") };
+        switch (kind)
+        {
+            case "walk":
+                return leg0 with { To = Need("to") };
+            case "proven":
+            case "manual":
+            {
+                var points = List("points");
+                if (points.Count == 0)
+                    throw new RequestException(kind == "proven" && leg["from_file"] != null
+                        ? $"leg {i}: proven legs read from_file in navgen.py gen; rectl nav emit takes the expanded 'points'"
+                        : $"leg {i}: {kind} leg needs 'points'");
+                return leg0 with { Points = points };
+            }
+            case "door":
+                return leg0 with { At = Str("at") };
+            case "portal":
+                return leg0 with
+                {
+                    Name = Need("name"),
+                    Object = Need("object"),
+                    ObjectSrc = Str("object_src") is { Length: > 0 } src ? src : "request",
+                    StandoffM = (double?)leg["standoff_m"] ?? 3.0,
+                    Walk = (bool?)leg["walk"] ?? true,
+                    PauseMs = Int("pause_ms", 5000),
+                };
+            case "recall":
+                return leg0 with
+                {
+                    Spell = (int?)leg["spell"] is > 0 and var spell ? spell : throw new RequestException($"leg {i}: recall leg needs a positive 'spell' id"),
+                    PrePauseMs = Int("pre_pause_ms", 1000),
+                    PauseMs = Int("pause_ms", 8000),
+                };
+            case "gem":
+                return leg0 with { Item = Need("item"), PrePauseMs = Int("pre_pause_ms", 1000), PauseMs = Int("pause_ms", 8000) };
+            case "chat":
+                return leg0 with { Text = Need("text"), PauseMs = Int("pause_ms", 0) };
+            case "pause":
+                return leg0 with { Ms = (int?)leg["ms"] is > 0 and var ms ? ms : throw new RequestException($"leg {i}: pause leg needs a positive 'ms'") };
+            case "plan":
+                throw new RequestException($"leg {i}: kind 'plan' is not supported yet (needs the trip planner, Plan-TripPlanner.md); write the legs out by hand");
+            default:
+                throw new RequestException($"leg {i}: kind '{kind}' is not supported yet (indoor legs wait for the indoor planner; use a proven or manual leg)");
+        }
     }
 
     private static EmitOptions ParseOptions(JsonObject? o)

@@ -67,7 +67,9 @@ internal static class EmitJson
             case "point":
             {
                 var nav = n.At.ToNav();
-                var cell = n.At.ToOutdoorCell();
+                var cell = n.Cell != 0 && Cells.IsIndoor(n.Cell) && !double.IsNaN(n.LocalX)
+                    ? new CellPos(n.Cell, n.LocalX, n.LocalY, n.At.Z)
+                    : n.At.ToOutdoorCell();
                 var o = new JsonObject
                 {
                     ["t"] = "point", ["ew"] = R(nav.Ew, 6), ["ns"] = R(nav.Ns, 6), ["z"] = R(nav.ZNav, 6),
