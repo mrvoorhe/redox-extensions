@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -19,11 +20,16 @@ internal static class ScreenCapture
     private const uint DibRgbColors = 0;
     private const int BiRgb = 0;
 
+    internal record CaptureResult(int Width, int Height, int WindowWidth, int WindowHeight, CropBox? Crop, List<DialogBlanker.Box> Dialogs);
+
+    internal readonly record struct CropBox(int Left, int Top, int Width, int Height);
+
     /// <summary>
-    /// Captures the client area of <paramref name="pid"/>'s main window, shrunk by <paramref name="scale"/> (1 = full
-    /// size).  Throws with a usable message.
+    /// Captures the client area of <paramref name="pid"/>'s main window and saves it as PNG.  In order: cropped to a
+    /// <paramref name="crop"/> box at the window's center (where the character is), dialog text blanked, shrunk by
+    /// <paramref name="scale"/> (1 = full size).  Throws with a usable message.
     /// </summary>
-    public static (int Width, int Height) CaptureToPng(int pid, string path, int scale = 1)
+    public static CaptureResult CaptureToPng(int pid, string path, int scale = 1, (int Width, int Height)? crop = null, bool blankDialogs = false)
     {
         if (scale < 1)
             throw new ArgumentException("scale must be 1 or more");
@@ -41,6 +47,14 @@ internal static class ScreenCapture
             throw new InvalidOperationException($"The client window has no area ({width}x{height})");
 
         var bgra = Capture(hwnd, width, height);
+        var (windowWidth, windowHeight) = (width, height);
+
+        CropBox cropBox = default;
+        if (crop is { } size)
+            bgra = CropCenter(bgra, ref width, ref height, size.Width, size.Height, out cropBox);
+
+        var dialogs = blankDialogs ? DialogBlanker.Blank(bgra, width, height, windowHeight) : null;
+
         if (scale > 1)
             bgra = Shrink(bgra, ref width, ref height, scale);
 
@@ -48,7 +62,32 @@ internal static class ScreenCapture
         using (var file = File.Create(path))
             WritePng(file, width, height, bgra);
 
-        return (width, height);
+        return new CaptureResult(width, height, windowWidth, windowHeight, crop == null ? null : cropBox, dialogs);
+    }
+
+    /// <summary>Parses a crop size, "WxH" in pixels.</summary>
+    internal static (int Width, int Height) ParseSize(string text)
+    {
+        var parts = text.ToLowerInvariant().Split('x');
+        if (parts.Length == 2 && int.TryParse(parts[0], out var w) && int.TryParse(parts[1], out var h) && w > 0 && h > 0)
+            return (w, h);
+        throw new ArgumentException($"--crop takes a size in pixels like 800x800, not '{text}'");
+    }
+
+    /// <summary>Keeps a box of the given size (clamped to the image) at the image's center.</summary>
+    internal static byte[] CropCenter(byte[] bgra, ref int width, ref int height, int cropWidth, int cropHeight, out CropBox box)
+    {
+        var w = Math.Min(cropWidth, width);
+        var h = Math.Min(cropHeight, height);
+        box = new CropBox((width - w) / 2, (height - h) / 2, w, h);
+
+        var result = new byte[w * h * 4];
+        for (var y = 0; y < h; y++)
+            Buffer.BlockCopy(bgra, ((box.Top + y) * width + box.Left) * 4, result, y * w * 4, w * 4);
+
+        width = w;
+        height = h;
+        return result;
     }
 
     private static IntPtr FindWindow(int pid)
@@ -166,7 +205,7 @@ internal static class ScreenCapture
 
         using (var compressed = new MemoryStream())
         {
-            using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+            using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
             {
                 var row = new byte[1 + width * 3]; // filter byte 0 (none), then RGB
                 for (var y = 0; y < height; y++)

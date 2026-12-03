@@ -87,9 +87,11 @@ public partial class Cli
                                        Recent events (kinds: chat, plugin, debug, command, net)
           wait <regex> [--since <seq>] [--kinds <k1,k2>]
                                        Wait for an event matching regex
-          screenshot [--out <path>] [--scale <n>]
+          screenshot [--out <path>] [--scale <n>] [--crop <W>x<H>] [--blank-dialogs]
                                        Save the client's window as PNG, shrunk n times (default %TEMP%\rectl\<character>-<time>.png).
-                                       The window can be behind others but not minimized.
+                                       --crop keeps a WxH pixel box at the center, where the character is.
+                                       --blank-dialogs paints over the text in popup dialogs.  The window can be
+                                       behind others but not minimized.
           reload                       Reload the plugin and wait until it's back
           dev [--repo <path>]          copy_dlls_debug.bat, then reload
           raw <json>                   Send a raw request (token is added)
@@ -490,15 +492,31 @@ public partial class Cli
 
         try
         {
-            var (width, height) = ScreenCapture.CaptureToPng(instance.Pid, path, parsed.GetInt("scale") ?? 1);
-            this.WriteJson(new JsonObject
+            var crop = parsed.Get("crop") is { } cropText ? ScreenCapture.ParseSize(cropText) : ((int, int)?)null;
+            var shot = ScreenCapture.CaptureToPng(instance.Pid, path, parsed.GetInt("scale") ?? 1, crop, parsed.Has("blank-dialogs"));
+            var json = new JsonObject
             {
                 ["path"] = Path.GetFullPath(path),
-                ["width"] = width,
-                ["height"] = height,
+                ["width"] = shot.Width,
+                ["height"] = shot.Height,
+                ["window"] = new JsonObject { ["width"] = shot.WindowWidth, ["height"] = shot.WindowHeight },
                 ["character"] = instance.Character,
                 ["pid"] = instance.Pid,
-            });
+            };
+            if (shot.Crop is { } box)
+                json["crop"] = new JsonObject { ["left"] = box.Left, ["top"] = box.Top, ["width"] = box.Width, ["height"] = box.Height };
+            if (shot.Dialogs != null)
+            {
+                json["dialogs"] = new JsonArray(shot.Dialogs.Select(d => (JsonNode)new JsonObject
+                {
+                    ["left"] = d.Left,
+                    ["top"] = d.Top,
+                    ["width"] = d.Width,
+                    ["height"] = d.Height,
+                    ["blankedPixels"] = d.BlankedPixels,
+                }).ToArray());
+            }
+            this.WriteJson(json);
             return ExitOk;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
@@ -766,6 +784,12 @@ public partial class Cli
             ["--meters"] = "meters",
             ["--radius"] = "radius",
             ["--stuck"] = "stuck",
+            ["--crop"] = "crop",
+        };
+
+        private static readonly Dictionary<string, string> FlagNames = new()
+        {
+            ["--blank-dialogs"] = "blank-dialogs",
         };
 
         private readonly Dictionary<string, string> _options = new();
@@ -786,6 +810,10 @@ public partial class Cli
                         throw new ArgumentException($"{arg} needs a value");
                     result._options[name] = args[++i];
                 }
+                else if (result.Command != "raw" && FlagNames.TryGetValue(arg, out var flag))
+                {
+                    result._options[flag] = "true";
+                }
                 else if (result.Command == null)
                 {
                     result.Command = arg.ToLowerInvariant();
@@ -799,6 +827,8 @@ public partial class Cli
         }
 
         public string Get(string name) => this._options.TryGetValue(name, out var value) ? value : null;
+
+        public bool Has(string name) => this._options.ContainsKey(name);
 
         public int? GetInt(string name) => this.Get(name) is { } v ? int.TryParse(v, out var i) ? i : throw new ArgumentException($"--{name} must be a number") : null;
 

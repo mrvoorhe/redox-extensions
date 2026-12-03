@@ -75,6 +75,42 @@ public class ScreenCaptureTests
         Assert.That(() => ScreenCapture.Shrink(bgra, ref width, ref height, 5), Throws.ArgumentException);
     }
 
+    [Test]
+    public void CropCenterKeepsTheMiddleBoxAndClampsToTheImage()
+    {
+        // 4x3 BGRA where each pixel's blue byte is its index.
+        var bgra = new byte[4 * 3 * 4];
+        for (var i = 0; i < 12; i++)
+            bgra[i * 4] = (byte)i;
+        int width = 4, height = 3;
+
+        var result = ScreenCapture.CropCenter(bgra, ref width, ref height, 2, 1, out var box);
+
+        Assert.That((width, height), Is.EqualTo((2, 1)));
+        Assert.That(box, Is.EqualTo(new ScreenCapture.CropBox(1, 1, 2, 1)));
+        Assert.That(new[] { result[0], result[4] }, Is.EqualTo(new byte[] { 5, 6 }));
+
+        width = 4;
+        height = 3;
+        ScreenCapture.CropCenter(bgra, ref width, ref height, 800, 800, out box);
+        Assert.That(box, Is.EqualTo(new ScreenCapture.CropBox(0, 0, 4, 3)));
+    }
+
+    [TestCase("800x600", 800, 600)]
+    [TestCase("64X48", 64, 48)]
+    public void ParseSizeReadsWidthByHeight(string text, int width, int height)
+    {
+        Assert.That(ScreenCapture.ParseSize(text), Is.EqualTo((width, height)));
+    }
+
+    [TestCase("800")]
+    [TestCase("0x10")]
+    [TestCase("axb")]
+    public void ParseSizeRejectsBadSizes(string text)
+    {
+        Assert.That(() => ScreenCapture.ParseSize(text), Throws.ArgumentException);
+    }
+
     private static (string Type, byte[] Data)[] ReadChunks(byte[] png)
     {
         var chunks = new System.Collections.Generic.List<(string, byte[])>();
