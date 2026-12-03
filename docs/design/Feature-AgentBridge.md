@@ -150,7 +150,11 @@ What was built, and where it differs from the design above:
   Release builds) and `command` (each `exec`).
 * `exec` refuses `/re reload|load|unload|agent` (also when wrapped in `/ub delay`).  Use the `reload` request.
 * `deploy.bat` no longer pauses, and returns exit code 1 when no install directory is found.
-* `rectl.cmd` at the repo root builds the CLI quietly and runs it, so stdout is pure JSON.
+* `rectl.cmd` at the repo root runs the CLI's Release `rectl.exe`, building it quietly (so stdout stays pure JSON) only
+  when a source differs from the copy `obj\rectl-stamp` keeps of the last build: about 110 ms a call instead of the
+  900 ms a `dotnet build` every call cost.  `rectl.cmd --ensure-built` only builds; `meta-tools/rectl.py` in the mono
+  repo calls it once, then runs `rectl.exe` itself.  If the build fails while an older `rectl.exe` exists (usually a
+  running rectl holding the files), it warns on stderr and runs the older one.
 
 ## Usage
 
@@ -489,7 +493,7 @@ Batch the two wrapper items into one restart.
 * Plugin (`RedoxExtensions/AgentBridge/`, `rectl dev` to change): `AgentHandlers` (`state`, `world`, `object`, `net`),
   `WorldQuery`, `NetCapture`.  `NetCapture` is called from `Core/DecalEventsProxy.cs`.
 * CLI (`RedoxExtensions.AgentCli`, assembly `rectl`, no client change): `Cli`, `InstanceLocator`, `BridgeClient`,
-  `ScreenCapture`.  `rectl.cmd` builds it quietly and runs the AnyCPU build from `bin\Debug\net10.0`.
+  `ScreenCapture`.  `rectl.cmd` builds it when its sources change and runs the AnyCPU build from `bin\Release\net10.0`.
 
 ### Decisions worth keeping
 
