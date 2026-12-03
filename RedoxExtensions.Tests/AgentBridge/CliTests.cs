@@ -774,6 +774,80 @@ public class CliTests
         Assert.That(character.Held, Is.Empty);
     }
 
+    [Test]
+    public void GoToTurnsRunsAndStopsWithinTheRadius()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var character = new SimulatedCharacter(heading: 200);
+        character.Register(bridge);
+
+        var (exit, output, error) = this.Run("go", "to", SimulatedCharacter.Nav(6), SimulatedCharacter.Nav(8), "--keymap", this.MovementKeymap());
+
+        Assert.That(exit, Is.EqualTo(Cli.ExitOk), error);
+        Assert.That(Math.Sqrt(Math.Pow(character.East - 6, 2) + Math.Pow(character.North - 8, 2)), Is.LessThanOrEqualTo(1.5));
+        var json = JsonNode.Parse(output);
+        Assert.That(json["arrived"].GetValue<bool>(), Is.True);
+        Assert.That(json["points"][0]["outcome"].GetValue<string>(), Is.EqualTo("arrived"));
+        Assert.That(json["end"]["ew"].GetValue<double>(), Is.EqualTo(double.Parse(SimulatedCharacter.Nav(6), System.Globalization.CultureInfo.InvariantCulture)).Within(1.5 / 240));
+        Assert.That(character.Held, Is.Empty);
+    }
+
+    [Test]
+    public void GoToRunsThroughEachPointInTurn()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var character = new SimulatedCharacter(heading: 90);
+        character.Register(bridge);
+
+        var (exit, output, error) = this.Run("go", "to", SimulatedCharacter.Nav(6), SimulatedCharacter.Nav(0),
+            SimulatedCharacter.Nav(6), SimulatedCharacter.Nav(6), "--radius", "1", "--keymap", this.MovementKeymap());
+
+        Assert.That(exit, Is.EqualTo(Cli.ExitOk), error);
+        var points = JsonNode.Parse(output)["points"].AsArray();
+        Assert.That(points.Select(p => p["outcome"].GetValue<string>()), Is.EqualTo(new[] { "passed", "arrived" }));
+        Assert.That(Math.Sqrt(Math.Pow(character.East - 6, 2) + Math.Pow(character.North - 6, 2)), Is.LessThanOrEqualTo(1.0));
+        Assert.That(character.Held, Is.Empty);
+    }
+
+    [Test]
+    public void GoToGivesUpWhenStuckAndLetsGo()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var character = new SimulatedCharacter(heading: 0) { Blocked = true };
+        character.Register(bridge);
+
+        var (exit, output, error) = this.Run("go", "to", SimulatedCharacter.Nav(0), SimulatedCharacter.Nav(20), "--stuck", "1000", "--keymap", this.MovementKeymap());
+
+        Assert.That(exit, Is.EqualTo(Cli.ExitFailed));
+        Assert.That(error, Does.Contain("Stuck"));
+        var json = JsonNode.Parse(output);
+        Assert.That(json["stuck"].GetValue<bool>(), Is.True);
+        Assert.That(json["arrived"].GetValue<bool>(), Is.False);
+        Assert.That(character.Held, Is.Empty);
+    }
+
+    [Test]
+    public void GoToNeedsPairsOfNumbers()
+    {
+        this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var keymap = this.MovementKeymap();
+
+        Assert.That(this.Run("go", "to", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("go", "to", "1.5", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("go", "to", "1.5", "east", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("go", "to", "1", "2", "--radius", "0", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+    }
+
+    [Test]
+    public void NavCoordinatesMatchVtnav()
+    {
+        // vtnav.nav_coord: landcell 0xA9B4001A, x 50, y 60 -> ((169-127)*192 + 50 - 84) / 240, ((180-127)*192 + 60 - 84) / 240
+        var pose = new Cli.Pose(0xA9B4001A, 50, 60, 0, 0);
+        Assert.That(Cli.WorldToNav(pose.WorldX), Is.EqualTo((42 * 192 + 50 - 84) / 240.0).Within(1e-9));
+        Assert.That(Cli.WorldToNav(pose.WorldY), Is.EqualTo((53 * 192 + 60 - 84) / 240.0).Within(1e-9));
+        Assert.That(Cli.NavToWorld(Cli.WorldToNav(pose.WorldX)), Is.EqualTo(pose.WorldX).Within(1e-9));
+    }
+
     /// <summary>
     /// A character on the fake bridge that turns 90 degrees a second while a turn key is held and moves 4 m a second
     /// while a move key is held, keys held the way KeyInput holds them (a lease, renewed by a new press).
@@ -800,6 +874,11 @@ public class CliTests
         public double Heading { get { lock (this._lock) { this.Update(); return this._heading; } } }
 
         public double East { get { lock (this._lock) { this.Update(); return this._x; } } }
+
+        public double North { get { lock (this._lock) { this.Update(); return this._y; } } }
+
+        /// <summary>The nav coordinate (ew or ns) of a spot this many meters east or north of where it started.</summary>
+        public static string Nav(double meters) => Cli.WorldToNav(127 * 192 + 100 + meters).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 
         public List<string> Held { get { lock (this._lock) { this.Update(); return this._heldUntil.Keys.ToList(); } } }
 

@@ -317,13 +317,24 @@ a metakey are skipped, so with the stock keymap turning is A/D and strafing Z/C.
 * `rectl go forward|back|strafeleft|straferight --meters <m>` holds the key until the flat distance from the start
   (landblock x/y, 192 m a landblock) reaches m, letting go one poll early.  It gives up with exit 1 and `"stuck": true`
   if the character moves under 0.5 m in 2 s (a wall, a crowd), and with `"timeout"` after `--timeout` (30 s).
+* `rectl go to <ew> <ns> [<ew> <ns> ...]` runs to nav coordinates (decimal, east and north positive, the numbers a
+  `.nav` holds) one after another, over one connection, reading `state` every 100 ms.  Each poll it presses the keys
+  it wants for a lease sized to what's left: a turn key for the degrees still off at the measured turn rate, forward
+  for the meters left to the last point at the measured speed (11.5 m/s and 130 degrees/s until measured).  The plugin
+  lets go when the lease ends, so the stop lands between polls.  It steers while running when the target is within
+  30 degrees of the heading (15 within 8 m of the last point) and turns in place past that, so it can't circle a
+  point.  It runs through the points before the last without stopping and stops within `--radius` (1.5 m) of the
+  last.  Exit 1 with `"stuck"` if it moves under 0.5 m in `--stuck` ms (3000) while running, or `"timeout"` after
+  `--timeout` ms (60000) on one point.  The JSON has each point's outcome (`passed`, `arrived`, `stuck`,
+  `timeout`) and distance, the start and end (with `ew`/`ns`), the time taken and the measured speed in m/s.
+  `meta-tools/walkto.py` in the mono repo wraps it.
 
 Keys are held as leases.  rectl presses a key for at most 1 s and presses it again every 400 ms while it wants it held;
 the plugin's `KeyInput.Press` treats a press of a key that's still held as a renewal (no second key down), and the
 `key` command's `"release": true` lets go early.  If rectl dies mid-walk, the character stops within a second.  Ctrl+C
 lets go of the keys first.  Stop VT first (`/vt stop`): VT steers too.  Combat stays as it is, so monsters can block.
 
-Which to use: a nav route for a path VT will run again; `meta-tools/walkto.py` to walk to a nav coordinate; `rectl go`
+Which to use: a nav route for a path VT will run again; `rectl go to` to walk to a nav coordinate; `rectl go`
 for moving by feel, turning, strafing, backing out of a corner, jumping, or nudging a character a few meters.
 
 * Checked on Valdor (2026-11-18) in the Abandoned Mines, window minimized, no monsters within 60 m:

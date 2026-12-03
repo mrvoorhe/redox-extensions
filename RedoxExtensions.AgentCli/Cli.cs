@@ -72,6 +72,12 @@ public partial class Cli
           go forward|back|strafeleft|straferight --meters <m> [--timeout <ms>]
                                        Hold the key until the character is m meters from where it started.  Exit 1
                                        with "stuck" if it moves under 0.5 m in 2 s (a wall, a crowd).  Needs rw.
+          go to <ew> <ns> [<ew> <ns> ...] [--radius <m>] [--stuck <ms>] [--timeout <ms>]
+                                       Run to nav coordinates (decimal, east and north positive, e.g. 42.1 -33.7),
+                                       one after another, steering while running and stopping within --radius
+                                       (default 1.5 m) of the last.  --timeout is per point (default 60000).  Exit 1
+                                       with "stuck" if it moves under 0.5 m in --stuck ms (default 3000) while
+                                       running.  Stop VT first.  Needs rw.
           net [off] [--server <types>] [--client <types>]
                                        Show or set which network messages are journaled as "net" events.  Types
                                        are hex (F7B0 game events, F7B1 game actions) or "all".  Resets on reload.
@@ -758,6 +764,8 @@ public partial class Cli
             ["--tilt"] = "tilt",
             ["--zoom"] = "zoom",
             ["--meters"] = "meters",
+            ["--radius"] = "radius",
+            ["--stuck"] = "stuck",
         };
 
         private readonly Dictionary<string, string> _options = new();
