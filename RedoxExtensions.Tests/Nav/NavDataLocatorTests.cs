@@ -137,6 +137,15 @@ public class NavDataLocatorTests : TemporaryDirectoryPerTestTestSuite
     }
 
     [Test]
+    public void InvalidLocalJsonIsIgnoredWithAWarning()
+    {
+        this.WriteLocal("{\"navDataDir\": \"C:\\Games\\RynthNavData\"}");
+        var location = this.Resolve();
+        Assert.That(location.Source, Is.EqualTo("default-sibling"));
+        Assert.That(location.Warnings, Has.Some.Contains("local.json is not valid JSON"));
+    }
+
+    [Test]
     public void SiblingDefaultIsProbed()
     {
         var sibling = Path.GetFullPath(Path.Combine(_mono, "..", "RynthNavData", "NavData"));

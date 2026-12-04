@@ -86,7 +86,7 @@ public static class NavDataLocator
         var monoRoot = options.MonoRoot ?? FindMonoRoot(getEnv, dirExists);
         var trail = new List<string>();
         var warnings = new List<string>();
-        var local = ReadLocal(monoRoot, fileExists);
+        var local = ReadLocal(monoRoot, fileExists, warnings);
 
         bool Probe(string dir) =>
             fileExists(Path.Combine(dir, "navdata.id")) || fileExists(Path.Combine(dir, "navgraph.bin"));
@@ -385,7 +385,9 @@ public static class NavDataLocator
             ? path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
             : path.StartsWith('/');
 
-    private static Dictionary<string, string> ReadLocal(string? monoRoot, Func<string, bool> fileExists)
+    /// <summary>navdata/local.json; empty when missing, and with a warning when it isn't valid JSON (a hand-written
+    /// Windows path with single backslashes).</summary>
+    private static Dictionary<string, string> ReadLocal(string? monoRoot, Func<string, bool> fileExists, List<string> warnings)
     {
         if (monoRoot == null)
             return new Dictionary<string, string>();
@@ -398,6 +400,7 @@ public static class NavDataLocator
         }
         catch (Exception e) when (e is JsonException or IOException)
         {
+            warnings.Add($"navdata/local.json is not valid JSON, ignored ({e.Message}; in a Windows path write \\\\ or / for each \\)");
             return new Dictionary<string, string>();
         }
     }

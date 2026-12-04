@@ -353,6 +353,7 @@ internal sealed class MeshWalker
         for (var i = 0; i < points.Count; i++)
         {
             var leg = new MeshLegReport { To = this.GoalFor(points, i) };
+            leg.Distance = AtPose(pose).FlatDistanceTo(leg.To);
             var plan = this.PlanLeg(from, leg.To, i == points.Count - 1);
             leg.Plan = plan;
             leg.Corners = plan.Corners;

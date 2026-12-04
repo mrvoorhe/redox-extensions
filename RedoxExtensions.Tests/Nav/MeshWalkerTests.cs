@@ -282,6 +282,7 @@ public class MeshWalkerTests
         Assert.That(plan.PlanOnly, Is.True);
         var leg = plan.Legs.Single();
         Assert.That(leg.Outcome, Is.EqualTo("planned"));
+        Assert.That(leg.Distance, Is.EqualTo(280).Within(0.1), "how far the goal is from where he stands");
         Assert.That(leg.Plan.Corners.Count, Is.EqualTo(offline.Corners.Count));
         for (var i = 0; i < offline.Corners.Count; i++)
             Assert.That(leg.Plan.Corners[i].At.FlatDistanceTo(offline.Corners[i].At), Is.LessThan(0.1), "corner " + i);
