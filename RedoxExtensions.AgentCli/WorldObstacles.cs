@@ -32,6 +32,10 @@ internal sealed class WorldSnapshot
     public List<AvoidCircle> Soft { get; } = new();
 
     public List<WorldObject> Portals { get; } = new();
+
+    /// <summary>The height of each soft circle's object, where the bridge gave one (indoor keep-outs need it: a
+    /// dungeon has floors above each other).</summary>
+    public Dictionary<AvoidCircle, double> Z { get; } = new();
 }
 
 /// <summary>
@@ -97,11 +101,17 @@ internal sealed class WorldObstacles
             }
             else if (!templated && IsName(o.Class, "Npc") && this._classes.Contains("Npc"))
             {
-                snapshot.Soft.Add(new AvoidCircle(o.At.X, o.At.Y, NpcRadius, AvoidKind.Npc, o.Name, false));
+                var circle = new AvoidCircle(o.At.X, o.At.Y, NpcRadius, AvoidKind.Npc, o.Name, false);
+                snapshot.Soft.Add(circle);
+                if (o.At.HasZ)
+                    snapshot.Z[circle] = o.At.Z;
             }
             else if (!templated && IsName(o.Class, "Monster") && this._classes.Contains("Monster"))
             {
-                snapshot.Soft.Add(new AvoidCircle(o.At.X, o.At.Y, MonsterRadius, AvoidKind.Monster, o.Name, false));
+                var circle = new AvoidCircle(o.At.X, o.At.Y, MonsterRadius, AvoidKind.Monster, o.Name, false);
+                snapshot.Soft.Add(circle);
+                if (o.At.HasZ)
+                    snapshot.Z[circle] = o.At.Z;
             }
         }
 

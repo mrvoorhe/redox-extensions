@@ -82,11 +82,13 @@ public partial class Cli
           go to ... --mesh [--z <navz>] [--portals avoid|off|strict] [--into-portal] [--fallback straight|none]
                            [--portal-use auto|first|never] [--allow-detour] [--wall <m>] [--replans <n>]
                            [--obstacles Npc,Monster] [--doors on|off] [--plan-only] [--navdata <dir>]
+                           [--goal-cell <hex>] [--ac <dats dir>]
                            [--overlay <dir>] [--server <name>] [--no-learned]
                                        Plans round walls, buildings and trees on the RynthNav navmesh and walks the
                                        path (several points are via points, each planned from where the character
-                                       is).  Outdoors and in town buildings; dungeons and places with no mesh fall
-                                       back to a straight line (--fallback none fails instead).  Needs NavData (exit
+                                       is).  Outdoors, in buildings and in dungeons (those two from the AC client
+                                       dats); with no dats, or where nothing plans, it falls back to a straight
+                                       line (--fallback none fails instead).  Needs NavData (exit
                                        3 without).  --timeout is per leg here, 0 or absent = automatic.  When
                                        stuck it opens a door next to it (/ub usel Door; --doors off to stop that),
                                        marks the spot, steps aside and plans again, up to --replans times a leg
@@ -98,7 +100,9 @@ public partial class Cli
                                        /ub usel <portal name> (--portal-use auto, first = walk to 2 m and use, never
                                        = walk in only).  --z is the height of the last point in VT units
                                        (meters/240).  --plan-only prints the plan from the current pose and doesn't
-                                       move.  The JSON adds a "mesh" object with each leg's corners.
+                                       move.  The JSON adds a "mesh" object with each leg's corners.  Legs in a
+                                       building or dungeon are planned from the AC client dats (--ac <dir>, see nav
+                                       dats); --goal-cell <hex> names the last point's indoor cell (else located).
           net [off] [--server <types>] [--client <types>]
                                        Show or set which network messages are journaled as "net" events.  Types
                                        are hex (F7B0 game events, F7B1 game actions) or "all".  Resets on reload.
@@ -871,6 +875,7 @@ public partial class Cli
             ["--points"] = "points",
             ["--builder-prefix"] = "builder-prefix",
             ["--z"] = "z",
+            ["--goal-cell"] = "goal-cell",
             ["--portal-use"] = "portal-use",
             ["--fallback"] = "fallback",
             ["--replans"] = "replans",

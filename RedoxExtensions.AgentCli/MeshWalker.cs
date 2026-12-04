@@ -138,6 +138,21 @@ internal sealed class MeshWalkOptions
 
     /// <summary>The wait for a teleport after the first use when the use came first (retry once after this).</summary>
     public int PortalRetryMs { get; init; } = 3000;
+
+    /// <summary>--goal-cell: the indoor cell of the last point; null = locate it (Plan-IndoorPathing 5.7).</summary>
+    public uint? GoalCell { get; init; }
+
+    /// <summary>Indoors a blocked spot is this wide (corridors are narrow), and a live portal a keep-out this wide.</summary>
+    public double IndoorBlockedRadius { get; init; } = 1.0;
+
+    public double IndoorPortalRadius { get; init; } = 1.0;
+
+    /// <summary>An NPC or monster indoors: about a body (the 1.2 m used outdoors closes a Halls corridor).</summary>
+    public double IndoorCreatureRadius { get; init; } = 0.6;
+
+    /// <summary>Indoors a corner counts as reached this near (or once passed): turning a meter early at a doorway
+    /// clips the wall's corner (the first turn below the Halls drop, 2026-12-04).</summary>
+    public double IndoorCornerReach { get; init; } = 0.5;
 }
 
 /// <summary>A spot a stuck event marked and plans round.  <c>Kind</c> is blocked, monster, npc or door.</summary>
@@ -237,6 +252,9 @@ internal sealed class MeshWalker
     private readonly List<long> _monsterBlocks = new();
     private List<AvoidCircle> _worldHard = new();
     private List<AvoidCircle> _worldSoft = new();
+
+    /// <summary>The height of the world's soft circles and of the NPCs marked when stuck, where known.</summary>
+    private readonly Dictionary<AvoidCircle, double> _softZ = new();
     private List<WorldObject> _worldPortals = new();
     private WorldPoint? _intoPortalGoal;
     private int _side = 1;
@@ -265,7 +283,7 @@ internal sealed class MeshWalker
     /// <summary>Circles to plan round on top of the walk's own (blocked spots, the world's portals, NPCs and monsters).</summary>
     public List<AvoidCircle> Circles { get; } = new();
 
-    private sealed record Blocked(AvoidCircle Circle, long Expires);
+    private sealed record Blocked(AvoidCircle Circle, long Expires, double Z);
 
     /// <summary>What one leg has used up: stuck tries, door tries, and where to pick up again.</summary>
     private sealed class LegState
@@ -307,6 +325,31 @@ internal sealed class MeshWalker
 
     private static WorldPoint AtPose(Cli.Pose pose) => new(pose.WorldX, pose.WorldY, pose.Z);
 
+    /// <summary>A keep-out this near the start or goal (beyond its radius) is left out: the body must fit beside it.</summary>
+    private const double EndMargin = 0.6;
+
+    /// <summary>Is <paramref name="at"/> beyond <paramref name="corner"/> along the segment from <paramref name="prev"/>,
+    /// and within 2 m of it?</summary>
+    private static bool Passed(WorldPoint prev, WorldPoint corner, WorldPoint at)
+    {
+        double sx = corner.X - prev.X, sy = corner.Y - prev.Y;
+        double ax = at.X - corner.X, ay = at.Y - corner.Y;
+        return sx * ax + sy * ay > 0 && ax * ax + ay * ay < 4;
+    }
+
+    private static bool IsIndoorCell(uint landcell) => (landcell & 0xFFFF) >= 0x100;
+
+    private bool Indoors => IsIndoorCell(this._pose.Landcell);
+
+    /// <summary>Where a corner is, as a cell position: its indoor cell when it has one, else the outdoor cell.</summary>
+    private static CellPos CornerCell(PathCorner c)
+    {
+        if (!IsIndoorCell(c.Landcell))
+            return c.At.ToOutdoorCell();
+        var lb = c.Landcell >> 16;
+        return new CellPos(c.Landcell, c.At.X - (lb >> 8) * WorldPoint.LandblockMeters, c.At.Y - (lb & 0xFF) * WorldPoint.LandblockMeters, c.At.Z);
+    }
+
     private static string JoinHint(string a, string b) => string.IsNullOrEmpty(a) ? b : a.Contains(b) ? a : a + "; " + b;
 
     /// <summary>Every circle to plan round: the caller's, the live blocked spots, the world's, the NPCs that blocked us.</summary>
@@ -332,6 +375,8 @@ internal sealed class MeshWalker
         added.AddRange(snapshot.Hard.Where(c => !known.Contains(WorldObstacles.Key(c))));
         this._worldHard = snapshot.Hard;
         this._worldSoft = snapshot.Soft;
+        foreach (var (c, z) in snapshot.Z)
+            this._softZ[c] = z;
         this._worldPortals = snapshot.Portals;
         return added;
     }
@@ -349,6 +394,8 @@ internal sealed class MeshWalker
 
         this._pose = pose;
         result.Start = result.End = pose;
+        this._intoPortalGoal = this._options.IntoPortal && points.Count > 0 ? this.GoalFor(points, points.Count - 1) : null;
+        this.RefreshWorld(AtPose(pose)); // the same portals and NPCs the walk's first plan would see
         var from = new CellPos(pose.Landcell, pose.X, pose.Y, pose.Z);
         for (var i = 0; i < points.Count; i++)
         {
@@ -368,8 +415,7 @@ internal sealed class MeshWalker
                 break;
             }
 
-            var end = plan.Corners[^1].At;
-            from = end.ToOutdoorCell();
+            from = CornerCell(plan.Corners[^1]);
         }
 
         result.Ms = this._clock.Now - clock;
@@ -443,7 +489,82 @@ internal sealed class MeshWalker
             WallClearance = this._options.WallClearance,
             Avoid = this.AllCircles(),
         };
-        return NavRouter.FindPath(this._data, this._planner, from, goal.ToOutdoorCell(), options);
+        var to = this.GoalCell(from, goal, lastLeg);
+        return NavRouter.FindPath(this._data, this._planner, from, to, options, this.IndoorOptionsFor(from, to, goal, lastLeg));
+    }
+
+    /// <summary>
+    /// The goal as a cell position (Plan-IndoorPathing 5.7): --goal-cell for the last point; else, from indoors, the
+    /// cell of the start's landblock under the goal (a dungeon's cells have their own coordinates: the Halls goal is
+    /// in 0x012F, not the 0x012E its world position falls in); else a dungeon goal, or a building cell under a goal in
+    /// its own landblock; else the outdoor cell.
+    /// </summary>
+    private CellPos GoalCell(CellPos from, WorldPoint goal, bool lastLeg)
+    {
+        if (lastLeg && this._options.GoalCell is { } gc)
+        {
+            var lb = gc >> 16;
+            return new CellPos(gc, goal.X - (lb >> 8) * WorldPoint.LandblockMeters, goal.Y - (lb & 0xFF) * WorldPoint.LandblockMeters,
+                goal.HasZ ? goal.Z : double.NaN);
+        }
+
+        var planner = IndoorPlanners.Current;
+        if (planner == null)
+            return goal.ToOutdoorCell();
+        if (from.IsIndoor)
+        {
+            var hit = planner.Locate(goal, from.Landblock, out _);
+            if (hit is { IsIndoor: true } cell && cell.Landblock == from.Landblock)
+                return cell;
+            return goal.ToOutdoorCell();
+        }
+
+        if (this._data.Classify(0, goal) == LocationKind.Dungeon)
+            return planner.Locate(goal, null, out _) ?? goal.ToOutdoorCell();
+        var building = planner.Locate(goal, goal.Landblock, out _);
+        return building is { IsIndoor: true } b && b.Landblock == goal.Landblock && !planner.IsDungeonCell(b.Landcell)
+            ? b
+            : goal.ToOutdoorCell();
+    }
+
+    /// <summary>The walk's blocked spots, the NPCs (and monsters, when asked) around and the live portals (not the one
+    /// we're walking into) as indoor keep-outs, in the landblock of the indoor end; none with the start or the goal
+    /// inside (a body's width counted), which would leave no way in or out.  In the Halls an NPC stands in the
+    /// corridor 3.5 m before the Daily Portals: without it the walk ran into him (2026-12-04).</summary>
+    private IndoorOptions IndoorOptionsFor(CellPos from, CellPos to, WorldPoint goal, bool lastLeg)
+    {
+        var inEnd = from.IsIndoor ? from : to;
+        if (!inEnd.IsIndoor)
+            return null;
+        var lb = inEnd.Landblock;
+        double bx = (lb >> 8) * WorldPoint.LandblockMeters, by = (lb & 0xFF) * WorldPoint.LandblockMeters;
+        var start = from.ToWorld();
+        var end = to.ToWorld();
+        var keep = new List<KeepOut>();
+
+        void Add(double x, double y, double z, double r, string why)
+        {
+            var c = new WorldPoint(x, y);
+            if (c.FlatDistanceTo(start) < r + EndMargin || c.FlatDistanceTo(end) < r + EndMargin)
+                return;
+            keep.Add(new KeepOut(new CellPos(inEnd.Landcell, x - bx, y - by, z), r, why, null));
+        }
+
+        var now = this._clock.Now;
+        foreach (var b in this._blocked.Where(b => b.Expires > now))
+            Add(b.Circle.X, b.Circle.Y, b.Z, b.Circle.Radius, b.Circle.Label);
+        // At the object's own height (the planner ignores a keep-out 2.5 m above or below the walk); without one, at
+        // the character's: the Halls drop is 6 m above the corridor with the NPC in it.
+        foreach (var c in this._worldSoft.Concat(this._npcSoft))
+            Add(c.X, c.Y, this._softZ.TryGetValue(c, out var cz) ? cz : this._pose?.Z ?? from.Z, Math.Min(c.Radius, this._options.IndoorCreatureRadius), c.Label);
+        foreach (var p in this._worldPortals)
+        {
+            if (lastLeg && this._options.IntoPortal && p.At.FlatDistanceTo(goal) <= PortalMeters)
+                continue;
+            Add(p.At.X, p.At.Y, p.At.HasZ ? p.At.Z : from.Z, this._options.IndoorPortalRadius, p.Name);
+        }
+
+        return new IndoorOptions { KeepOuts = keep };
     }
 
     /// <summary>The outcome name for a plan that can't be walked as it is, or null when it can.</summary>
@@ -745,9 +866,13 @@ internal sealed class MeshWalker
         var lastRadius = lastLeg && o.IntoPortal ? this.ApproachRadius(goal) : o.Radius;
         distanceToGoal = started.FlatDistanceTo(goal);
 
+        // Indoors the mesh is a one-polygon stub that would call any line clear: no look-ahead there; the indoor
+        // planner's corners are already string-pulled.
+        var indoorCorners = new HashSet<WorldPoint>(corners.Where(c => IsIndoorCell(c.Landcell)).Select(c => c.At));
         Func<WorldPoint, WorldPoint, bool> clear = straight
             ? null
-            : (a, b) => !gapEnds.Contains(b) && this._planner.WalkableStraight(a, b, this.HardCircles());
+            : (a, b) => !gapEnds.Contains(b) && !indoorCorners.Contains(b) && !this.Indoors
+                        && this._planner.WalkableStraight(a, b, this.HardCircles());
 
         while (true)
         {
@@ -756,12 +881,15 @@ internal sealed class MeshWalker
 
             var at = AtPose(this._pose);
             distanceToGoal = at.FlatDistanceTo(goal);
-            idx = PathTools.Advance(corners, idx, at, o.CornerReach, 0, o.Lookahead, clear);
+            var indoors = this.Indoors;
+            while (indoors && idx > 0 && idx < lastIdx && Passed(corners[idx - 1].At, corners[idx].At, at))
+                idx++;
+            idx = PathTools.Advance(corners, idx, at, indoors ? o.IndoorCornerReach : o.CornerReach, 0, o.Lookahead, clear);
             idx = Math.Min(idx, lastIdx);
             st.LastIdx = idx;
             var isLastCorner = idx == lastIdx;
             var target = corners[idx].At;
-            var radius = isLastCorner ? lastRadius : o.CornerReach;
+            var radius = isLastCorner ? lastRadius : indoors ? o.IndoorCornerReach : o.CornerReach;
 
             double? maxRunOff = null;
             if (!isLastCorner && this.IsSharp(corners, idx, at))
@@ -906,11 +1034,15 @@ internal sealed class MeshWalker
     private void Mark(MeshLegReport leg, AvoidKind kind, string why, long expires, string label)
     {
         var o = this._options;
-        var spot = AtPose(this._pose).Offset(this._steerer.LastDriveHeading, o.BlockedAheadMeters);
-        this._blocked.Add(new Blocked(new AvoidCircle(spot.X, spot.Y, o.BlockedRadius, kind == AvoidKind.Door ? AvoidKind.Blocked : kind, label, true), expires));
+        // Indoors: a small mark just ahead (corridors are a few meters wide), Plan-IndoorPathing 5.7.
+        var indoors = this.Indoors;
+        var radius = indoors ? o.IndoorBlockedRadius : o.BlockedRadius;
+        var spot = AtPose(this._pose).Offset(this._steerer.LastDriveHeading, indoors ? radius + 0.2 : o.BlockedAheadMeters);
+        this._blocked.Add(new Blocked(new AvoidCircle(spot.X, spot.Y, radius, kind == AvoidKind.Door ? AvoidKind.Blocked : kind, label, true), expires,
+            this._pose.Z));
         while (this._blocked.Count > o.MaxBlocked)
             this._blocked.RemoveAt(0);
-        leg.Blocked.Add(new StuckSpot(spot, o.BlockedRadius, KindName(kind), why));
+        leg.Blocked.Add(new StuckSpot(spot, radius, KindName(kind), why));
     }
 
     /// <summary>
@@ -985,7 +1117,12 @@ internal sealed class MeshWalker
             kind = AvoidKind.Npc;
             label = npc.Name;
             if (!this._npcSoft.Any(c => Math.Abs(c.X - npc.At.X) < 0.5 && Math.Abs(c.Y - npc.At.Y) < 0.5))
-                this._npcSoft.Add(new AvoidCircle(npc.At.X, npc.At.Y, WorldObstacles.NpcRadius, AvoidKind.Npc, npc.Name, false));
+            {
+                var circle = new AvoidCircle(npc.At.X, npc.At.Y, WorldObstacles.NpcRadius, AvoidKind.Npc, npc.Name, false);
+                this._npcSoft.Add(circle);
+                if (npc.At.HasZ)
+                    this._softZ[circle] = npc.At.Z;
+            }
         }
 
         this.Mark(leg, kind, why, expires, label);
@@ -997,7 +1134,7 @@ internal sealed class MeshWalker
         var side = this._side;
         this._side = -this._side;
         // Off the mesh (a straight or gap leg) no heading is known to be open: take the first side.
-        var aside = PathTools.UnstickHeading(heading, side, st.StuckOnGap ? null : h => this._planner.WalkableStraight(at, at.Offset(h, 6), hard));
+        var aside = PathTools.UnstickHeading(heading, side, st.StuckOnGap || this.Indoors ? null : h => this._planner.WalkableStraight(at, at.Offset(h, 6), hard));
         var drive = this.Drive(at.Offset(aside, 4), 1.0, o.UnstickMs, false);
         this._steerer.ReleaseAll();
         var driveEnd = this.FromDrive(drive, lastLeg);

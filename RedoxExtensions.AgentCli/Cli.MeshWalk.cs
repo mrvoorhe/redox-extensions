@@ -98,6 +98,19 @@ public partial class Cli
             return false;
         }
 
+        uint? goalCell = null;
+        if (parsed.Get("goal-cell") is { } cellText)
+        {
+            if (!uint.TryParse(cellText.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? cellText.Substring(2) : cellText,
+                    NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var cell) || (cell & 0xFFFF) < 0x100)
+            {
+                error = $"--goal-cell takes an indoor landcell in hex (cell 0100 or more), not '{cellText}'";
+                return false;
+            }
+
+            goalCell = cell;
+        }
+
         var timeoutMs = parsed.GetInt("timeout") ?? 0;
         if (timeoutMs < 0)
         {
@@ -120,6 +133,7 @@ public partial class Cli
             Obstacles = obstacles,
             Doors = doors == "on",
             GoalZ = double.IsNaN(goalZ) ? double.NaN : goalZ * WorldPoint.MetersPerNavUnit,
+            GoalCell = goalCell,
         };
         return true;
     }
@@ -146,6 +160,9 @@ public partial class Cli
             return ExitNoData;
         }
 
+        // Buildings and dungeons are planned from the AC client dats when they can be found (Plan-IndoorPathing 5.7);
+        // without them those legs fall back as before.
+        this.RegisterIndoor(parsed);
         using (data)
         {
             using var client = Connect(instance, DefaultWaitTimeoutMs);
@@ -242,6 +259,7 @@ public partial class Cli
             ["straight"] = plan == null ? null : J(plan.StraightDistance, 1),
             ["portalsAvoided"] = plan?.PortalsAvoided ?? 0,
             ["gaps"] = plan?.Gaps ?? 0,
+            ["cells"] = plan == null || plan.Cells.Count == 0 ? null : new JsonArray(plan.Cells.Select(c => (JsonNode)c.ToString("X8")).ToArray()),
             ["replans"] = leg.Replans,
             ["blocked"] = new JsonArray(leg.Blocked.Select(b =>
             {

@@ -83,6 +83,15 @@ walks from the AC client dats instead.  It ports RynthNav.TownNet's floor grid (
   * `nav dats`, `nav cells`, `nav locate`, `nav index` and `nav townnet-check` are for checking.
   * `nav groundtruth --legs` runs proven legs (the mono repo's `meta-tools/tests/indoor_groundtruth.py` drives it).
   * `nav path --from-cell/--to-cell` plans one walk; `--format spec` prints vtnav spec lines.
+* **Walking (`go to --mesh`):**
+  * The goal is located in the start's landblock (`--goal-cell <hex>` names it instead).
+  * The mesh look-ahead is off indoors.
+  * Corners are reached at 0.5 m, or once passed.
+  * The planner gets keep-outs:
+    * the walk's blocked spots (1 m);
+    * live portals (1 m);
+    * NPCs and monsters (0.6 m, at their own height: a dungeon has floors above each other).
+  * Each leg's JSON lists its `cells`.
 
 ## Agent radius
 

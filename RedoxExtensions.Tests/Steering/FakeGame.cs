@@ -57,6 +57,9 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
 
     public double Heading { get; private set; }
 
+    /// <summary>The low half of the landcell when the character is indoors (0x0100 or more); null = outdoor cell 1.</summary>
+    public uint? IndoorCell { get; set; }
+
     /// <summary>Virtual milliseconds.</summary>
     public long Now { get; private set; }
 
@@ -187,7 +190,7 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
         var lbx = (uint)Math.Floor(this.X / 192);
         var lby = (uint)Math.Floor(this.Y / 192);
         var heading = ((this.Heading % 360) + 360) % 360;
-        return new Cli.Pose((lbx << 24) | (lby << 16) | 1, this.X - lbx * 192, this.Y - lby * 192, this.Z, heading);
+        return new Cli.Pose((lbx << 24) | (lby << 16) | (this.IndoorCell ?? 1u), this.X - lbx * 192, this.Y - lby * 192, this.Z, heading);
     }
 
     public bool Active(string key) => this._leases.TryGetValue(key, out var end) && end > this.Now;
