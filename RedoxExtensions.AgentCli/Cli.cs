@@ -138,6 +138,23 @@ public partial class Cli
                                        partial or there is none, 3 if there is no NavData.
           nav info <ew> <ns> | <landblock hex>
                                        Tile kind, floors, wall distance and nearest portals at a point
+          nav path --from-cell <landcell> <x> <y> <z> --to-cell <landcell> <x> <y> <z> (or nav points for either end)
+                   [--hint <landblock>] [--extra <m>] [--allow-drops] [--densify] [--keepout <ew>,<ns>,<navz>,<r>]...
+                   [--ac <dats dir>] [--format json|spec|walkto]
+                                       Indoor and dungeon paths from the AC client dats (nav ends in a dungeon are
+                                       located on its floors).  spec prints vtnav.py spec lines.
+          nav dats [--ac <dir>]        Where the AC client dats were found, their stamp, and a smoke read (JSON)
+          nav cells <landblock> [--cell <hex>] [--stabs]
+                                       A landblock's indoor cells: floors, walls, doorways (width, floor heights)
+          nav locate <ew> <ns> [<navz>] [--hint <landblock>]
+                                       The indoor cell (dungeon or building) under a nav point, or the outdoor cell
+          nav index [--rebuild]        Build or print the dungeon index (cached per dats stamp)
+          nav townnet-check [--townnet <townnet.json>]
+                                       Re-plan every Town Network walk with the indoor engine and compare (exit 1
+                                       unless all pass)
+          nav groundtruth --legs <legs.json> [--ac <dir>]
+                                       Locate, plan and trace proven nav legs indoors ([{name, points: [[ew, ns,
+                                       navz], ...]}]); one JSON result per leg
           nav where                    Where the NavData, overlays and server were found (JSON)
           nav check                    nav where, plus the resolution trail, the set id and a graph/tile
                                        agreement sample; exit 1 on any problem
@@ -859,9 +876,20 @@ public partial class Cli
             ["--replans"] = "replans",
             ["--obstacles"] = "obstacles",
             ["--doors"] = "doors",
+            ["--ac"] = "ac",
+            ["--cell"] = "cell",
+            ["--townnet"] = "townnet",
+            ["--from-cell"] = "from-cell",
+            ["--to-cell"] = "to-cell",
+            ["--extra"] = "extra",
+            ["--keepout"] = "keepout",
+            ["--legs"] = "legs",
         };
 
-        private static readonly HashSet<string> RepeatedOptions = new() { "via", "avoid" };
+        /// <summary>Options that take more than one value (joined with spaces).</summary>
+        private static readonly Dictionary<string, int> OptionArity = new() { ["from-cell"] = 4, ["to-cell"] = 4 };
+
+        private static readonly HashSet<string> RepeatedOptions = new() { "via", "avoid", "keepout" };
 
         private static readonly Dictionary<string, string> FlagNames = new()
         {
@@ -876,6 +904,10 @@ public partial class Cli
             ["--mesh"] = "mesh",
             ["--allow-detour"] = "allow-detour",
             ["--plan-only"] = "plan-only",
+            ["--stabs"] = "stabs",
+            ["--allow-drops"] = "allow-drops",
+            ["--densify"] = "densify",
+            ["--rebuild"] = "rebuild",
         };
 
         private readonly Dictionary<string, string> _options = new();
@@ -892,9 +924,11 @@ public partial class Cli
                 var arg = args[i];
                 if (result.Command != "raw" && OptionNames.TryGetValue(arg, out var name))
                 {
-                    if (i + 1 >= args.Length)
-                        throw new ArgumentException($"{arg} needs a value");
-                    var value = args[++i];
+                    var arity = OptionArity.TryGetValue(name, out var n) ? n : 1;
+                    if (i + arity >= args.Length)
+                        throw new ArgumentException(arity == 1 ? $"{arg} needs a value" : $"{arg} needs {arity} values");
+                    var value = string.Join(" ", args.Skip(i + 1).Take(arity));
+                    i += arity;
                     result._options[name] = RepeatedOptions.Contains(name) && result._options.TryGetValue(name, out var earlier)
                         ? earlier + "\n" + value
                         : value;

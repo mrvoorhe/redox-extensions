@@ -50,6 +50,19 @@ public class CoordinateTests
         Assert.That(new CellPos(0x012F0126, 30, -60, 6).Format(), Is.EqualTo("012F0126 30.00 -60.00 6.00"));
     }
 
+    /// <summary>Indoor cells have negative local y in the Halls (Plan-IndoorPathing §7.1): 012F (30, -60, 6).</summary>
+    [Test]
+    public void AnIndoorCellGoesToNavAndBack()
+    {
+        var nav = new CellPos(0x012F0126, 30, -60, 6).ToNav();
+        Assert.That(nav.Ew, Is.EqualTo(-101.025).Within(1e-9));
+        Assert.That(nav.Ns, Is.EqualTo(-64.6).Within(1e-9));
+        var world = WorldPoint.FromNav(nav.Ew, nav.Ns, nav.ZNav);
+        Assert.That(world.X - 0x01 * 192, Is.EqualTo(30).Within(1e-6));
+        Assert.That(world.Y - 0x2F * 192, Is.EqualTo(-60).Within(1e-6));
+        Assert.That(world.Z, Is.EqualTo(6).Within(1e-6));
+    }
+
     [Test]
     public void LandblockIsFFFFOffTheMap()
     {

@@ -125,7 +125,7 @@ public sealed class NavData : IDisposable
         var kind = GetTileKind(landblock);
         if (kind is TileKind.Missing or TileKind.NotFetched)
             return LocationKind.NoData;
-        if (kind == TileKind.Stub || IndoorPlanners.Current?.IsDungeonLandblock(landblock) == true)
+        if (kind == TileKind.Stub || (landcell != 0 && Cells.IsIndoor(landcell) && IndoorPlanners.Current?.IsDungeonCell(landcell) == true))
             return LocationKind.Dungeon;
         // A building interior lies inside its landblock; an indoor cell whose position falls outside it (Town Network,
         // 0x0007016E at y -74, where the map-corner tile has real polygons) is a dungeon.

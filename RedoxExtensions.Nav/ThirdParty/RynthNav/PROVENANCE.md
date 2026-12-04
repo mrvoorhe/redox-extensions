@@ -30,3 +30,8 @@ Vendored verbatim from RynthSuite (MIT, see LICENSE-RynthSuite.txt).  Never edit
 | `Plugins/RynthCore.Plugin.RynthNav/WalkSteer.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/WalkSteer.cs` | `1526e0c8288a8e3da57c5cf5d9c82845e3b4a94717016047427a2764d9c31365` | none |
 | `Plugins/Shared/RynthNavPathApi.cs` | `ThirdParty/RynthNav/Plugins/Shared/RynthNavPathApi.cs` | `c7f872607789f6aacbdb028d3a2598da63f0b5fbbb54f6901882a69259dd9d4b` | none |
 | `Tools/RynthNav.PortalGraph/PortalRoute.cs` | `ThirdParty/RynthNav/Tools/RynthNav.PortalGraph/PortalRoute.cs` | `a6ac77bc445f1fa23605a6e305d596fbd3e245e33c06a0987747c564ca57a872` | none |
+| `Shared/RynthCore.TerrainData/DatDatabase.cs` | `ThirdParty/RynthNav/Shared/RynthCore.TerrainData/DatDatabase.cs` | `7555feb5a21d8881935dae90c6cde82938607bc49f56682f385fffdf5470ef7d` | none |
+| `Shared/RynthCore.TerrainData/LruCache.cs` | `ThirdParty/RynthNav/Shared/RynthCore.TerrainData/LruCache.cs` | `b9e5b981a1dcd9aaad0690812d93dc15cf070685729db7c84f21f88cf555fde0` | none |
+| `Tools/RynthNav.TownNet/CellDat.cs` | `ThirdParty/RynthNav/Tools/RynthNav.TownNet/CellDat.cs` | `01f9e6dd7d3e26b6c31ce8aa14d703c70b2fdefeab4187c830a6deda1de30ebc` | none |
+| `Tools/RynthNav.TownNet/Models.cs` | `ThirdParty/RynthNav/Tools/RynthNav.TownNet/Models.cs` | `f002be9f649e9026cb9b850c884e8abcc3d88266884c07d988123ced187c90ac` | none |
+| `Tools/RynthNav.TownNet/Geometry.cs` | `ThirdParty/RynthNav/Tools/RynthNav.TownNet/Geometry.cs` | `0663faf25943afb16867fc6c461d2b1137ef20d8e4dfef75ecaaaa17a4db9877` | none |

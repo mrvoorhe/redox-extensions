@@ -21,7 +21,7 @@ public partial class Cli
     {
         if (parsed.Positionals.Count == 0)
         {
-            this._err.WriteLine("Usage: rectl nav path|info|where|check|emit|validate ...  Run 'rectl help'.");
+            this._err.WriteLine("Usage: rectl nav path|info|where|check|emit|validate|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
             return ExitUsage;
         }
 
@@ -29,6 +29,8 @@ public partial class Cli
         var rest = parsed.Positionals.Skip(1).ToList();
         try
         {
+            if (sub is "path" or "locate" or "groundtruth")
+                this.RegisterIndoor(parsed);
             return sub switch
             {
                 "path" => this.NavPath(parsed, rest),
@@ -37,6 +39,12 @@ public partial class Cli
                 "check" => this.NavCheck(parsed),
                 "emit" => this.NavEmitCommand(parsed, rest),
                 "validate" => this.NavValidateCommand(parsed),
+                "dats" => this.NavDats(parsed),
+                "cells" => this.NavCells(parsed, rest),
+                "townnet-check" => this.NavTownNetCheck(parsed, rest),
+                "locate" => this.NavLocate(parsed, rest),
+                "index" => this.NavIndex(parsed),
+                "groundtruth" => this.NavGroundTruth(parsed),
                 _ => this.UnknownCommand("nav " + sub),
             };
         }
@@ -204,6 +212,8 @@ public partial class Cli
 
     private int NavPath(Arguments parsed, List<string> rest)
     {
+        if (parsed.Has("from-cell") || parsed.Has("to-cell") || (NavNumbers(rest, out var probe) && this.AnyDungeonEnd(parsed, probe)))
+            return this.NavPathIndoor(parsed, rest);
         if (!NavNumbers(rest, out var nums) || nums.Count is not (4 or 6))
         {
             this._err.WriteLine(rest.Count == 5
@@ -231,7 +241,7 @@ public partial class Cli
         };
         var format = (parsed.Get("format") ?? "json").ToLowerInvariant();
         if (format is not ("json" or "walkto"))
-            throw new ArgumentException("--format must be json or walkto");
+            throw new ArgumentException("--format must be json or walkto (spec needs an indoor end)");
 
         var options = new PathOptions
         {
@@ -303,7 +313,10 @@ public partial class Cli
     private static JsonObject CornerJson(PathCorner corner)
     {
         var nav = corner.At.ToNav();
-        var cell = corner.Landcell != 0 ? new CellPos(corner.Landcell, corner.At.X, corner.At.Y, corner.At.Z) : corner.At.ToOutdoorCell();
+        var cell = corner.Landcell != 0
+            ? new CellPos(corner.Landcell, corner.At.X - (corner.Landcell >> 24) * WorldPoint.LandblockMeters,
+                corner.At.Y - ((corner.Landcell >> 16) & 0xFF) * WorldPoint.LandblockMeters, corner.At.Z)
+            : corner.At.ToOutdoorCell();
         return new JsonObject
         {
             ["ew"] = J(nav.Ew, 5),

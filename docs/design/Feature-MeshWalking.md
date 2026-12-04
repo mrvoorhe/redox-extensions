@@ -7,7 +7,7 @@
 
 * `RedoxExtensions.Nav` (net10 library): coordinates (`NavPoint`, `WorldPoint`, `CellPos`), `NavDataLocator`,
   `NavData.Open`, `IPathPlanner` (`MeshPlanner`: direct, graph and auto, detour guard, leg marking), `PathTools`,
-  and the `IIndoorPlanner` / `NavRouter` declarations (no indoor implementation yet).
+  `IIndoorPlanner` / `NavRouter`, and the indoor engine in `Indoor/` (see "Indoors" below).
 * `RedoxExtensions.Nav/ThirdParty/RynthNav/`: RynthNav sources vendored unchanged (MIT, `LICENSE-RynthSuite.txt`).
   `PROVENANCE.md` lists every file with its SHA-256; `VendoredRynthNavTests.MatchesProvenance` fails if one is
   edited in place.  Copied functions that can't be vendored live in `RedoxExtensions.Nav/Compat/`.
@@ -57,6 +57,33 @@ How a path is made:
   `detourGuardTripped`.
 * If the landmass check says the ends are apart but a path exists, the path wins and `note` says so.
 
+## Indoors (buildings and dungeons)
+
+The navmesh has no dungeons: indoor landblocks are one-polygon stubs.  `RedoxExtensions.Nav/Indoor/` plans those
+walks from the AC client dats instead.  It ports RynthNav.TownNet's floor grid (vendored `CellDat`, `Models`,
+`Geometry` and `DatDatabase`).
+
+* **Dats:** first match wins (`rectl nav dats` prints it): `--ac <dir>`, env `REDOX_AC_DATS`, `local.json`
+  `acDatsDir`, the folder of a running `acclient.exe`, `<mono-root>/../ACDats/<server>`, then well-known install
+  folders.  Nothing read from the dats is committed.  Caches go under `%LOCALAPPDATA%/RedoxNav/indoor/<stamp>`
+  (`REDOX_NAVDATA_CACHE` overrides the root) and are keyed by the dats' sizes and times.
+* **How a path is made:**
+  1. A cell-portal A* picks the cells.  It skips doorways too narrow for the walker and steps too high to climb.
+  2. A 0.25 m floor grid over those cells and their neighbours finds a walk that keeps the walker's radius + 0.5 m
+     from walls and objects.  It retries with less margin, more cells, then the whole landblock.
+  3. The walk is string-pulled and checked with an exact trace that changes cell only through doorways.
+* **Geometry rules:**
+  * Ramps and stairs that are static objects are floors.
+  * A floorless cell may be passed through.
+  * Steps go up 0.6 m and down 1.5 m, from the player Setup.
+  * Sloped ceilings block only where they are below head height.
+* **Routing:** `NavRouter` sends a walk with a dungeon end to the indoor planner.  A building-to-outdoors walk goes
+  through the building's nearest exits.
+* **Commands:**
+  * `nav dats`, `nav cells`, `nav locate`, `nav index` and `nav townnet-check` are for checking.
+  * `nav groundtruth --legs` runs proven legs (the mono repo's `meta-tools/tests/indoor_groundtruth.py` drives it).
+  * `nav path --from-cell/--to-cell` plans one walk; `--format spec` prints vtnav spec lines.
+
 ## Agent radius
 
 The shipped tiles are baked with a 0.5 m agent radius (also 2 m height, 1 m climb, 0.25 m cells).  `nav info`
@@ -67,7 +94,8 @@ shows the header of a tile: C6A9, A9B4 and 3032 all read `walkableRadius 0.5`.
 `dotnet test RedoxExtensions.Tests --filter "Category=Nav|Category=NavData"`.  `Nav` tests bake small worlds at test
 time and always run.  `NavData` tests read the machine's NavData (found as above) and `legs.json`
 (`REDOX_NAV_LEGS`, else `<mono-root>/navdata/fixtures/legs.json`, else `<mono-root>/../RynthNavData/groundtruth/`)
-and are skipped when those are absent.
+and are skipped when those are absent.  `Dats` tests (`Nav/Indoor/IndoorDatsTests.cs`: the Town Network
+oracle, the Halls drop to the Daily Portals) need the AC client dats and are skipped without them.
 
 ## Walking: `rectl go to --mesh`
 

@@ -4,6 +4,9 @@ public interface IIndoorPlanner
 {
     bool IsDungeonLandblock(ushort landblock);
 
+    /// <summary>An indoor cell that is not a building cell (EnvCell without SeenOutside).</summary>
+    bool IsDungeonCell(uint landcell);
+
     bool CanPlan(CellPos start, CellPos goal);
 
     PathResult FindPath(CellPos start, CellPos goal, IndoorOptions options);
@@ -11,6 +14,9 @@ public interface IIndoorPlanner
     double? WalkCost(CellPos start, CellPos goal);
 
     CellPos? Locate(WorldPoint p, ushort? landblockHint, out bool ambiguous);
+
+    /// <summary>The building doorways to outdoors in a landblock: a point just inside and one just outside each.</summary>
+    IReadOnlyList<(CellPos Inside, WorldPoint Outside)> OutdoorExits(ushort landblock);
 }
 
 public sealed class IndoorOptions
@@ -31,11 +37,13 @@ public static class IndoorPlanners
 
     public static IIndoorPlanner? Current => _current;
 
-    public static void Register(IIndoorPlanner planner) => _current = planner;
+    public static void Register(IIndoorPlanner? planner) => _current = planner;
 }
 
 public static class NavRouter
 {
+    private const int ExitsTried = 4;
+
     public static PathResult FindPath(NavData data, IPathPlanner mesh, CellPos from, CellPos to, PathOptions options,
                                       IndoorOptions? indoor = null)
     {
@@ -56,10 +64,89 @@ public static class NavRouter
         }
 
         var result = mesh.FindPath(from.ToWorld(), to.ToWorld(), options);
-        if (result.Status is PathStatus.Ok or PathStatus.Partial || planner == null
-            || !(from.IsIndoor && to.IsIndoor) || !planner.CanPlan(from, to))
+        if (result.Status is PathStatus.Ok || planner == null)
             return result;
-        return planner.FindPath(from, to, indoor ?? new IndoorOptions());
+
+        if (from.IsIndoor && to.IsIndoor && planner.CanPlan(from, to))
+        {
+            var inside = planner.FindPath(from, to, indoor ?? new IndoorOptions());
+            if (inside.Status == PathStatus.Ok || result.Status != PathStatus.Partial)
+                return inside;
+        }
+        else if (from.IsIndoor != to.IsIndoor)
+        {
+            var stitched = Stitch(mesh, planner, from, to, options, indoor ?? new IndoorOptions());
+            if (stitched != null)
+                return stitched;
+        }
+
+        return result;
+    }
+
+    /// <summary>A building cell to outdoors (or back): the indoor path to an exit doorway, then the outdoor mesh from just
+    /// outside it, joined at an ExitOutdoors corner.  The exits nearest the indoor end are tried; the shortest wins.</summary>
+    private static PathResult? Stitch(IPathPlanner mesh, IIndoorPlanner planner, CellPos from, CellPos to, PathOptions options, IndoorOptions indoor)
+    {
+        var inEnd = from.IsIndoor ? from : to;
+        var outEnd = from.IsIndoor ? to : from;
+        var exits = planner.OutdoorExits(inEnd.Landblock)
+            .OrderBy(e => e.Inside.ToWorld().FlatDistanceTo(inEnd.ToWorld()) + e.Outside.FlatDistanceTo(outEnd.ToWorld()))
+            .Take(ExitsTried);
+        PathResult? best = null;
+        foreach (var (inside, outside) in exits)
+        {
+            var a = from.IsIndoor ? planner.FindPath(from, inside, indoor) : null;
+            var b = to.IsIndoor ? planner.FindPath(inside, to, indoor) : null;
+            var indoorLeg = a ?? b!;
+            if (indoorLeg.Status != PathStatus.Ok)
+                continue;
+            var outdoorLeg = from.IsIndoor ? mesh.FindPath(outside, to.ToWorld(), options) : mesh.FindPath(from.ToWorld(), outside, options);
+            if (outdoorLeg.Status != PathStatus.Ok)
+                continue;
+            var joined = Join(from.IsIndoor ? indoorLeg : outdoorLeg, from.IsIndoor ? outdoorLeg : indoorLeg, outside, from.IsIndoor);
+            if (best == null || joined.Length3D < best.Length3D)
+                best = joined;
+        }
+
+        return best;
+    }
+
+    private static PathResult Join(PathResult first, PathResult second, WorldPoint outside, bool exiting)
+    {
+        var corners = new List<PathCorner>(first.Corners);
+        if (exiting)
+        {
+            corners[^1] = corners[^1] with { Kind = CornerKind.Turn };
+            corners.Add(new PathCorner(outside, LegKind.Mesh, CornerKind.ExitOutdoors));
+            corners.AddRange(second.Corners.Skip(1));
+        }
+        else
+        {
+            corners[^1] = new PathCorner(outside, corners[^1].LegIn, CornerKind.ExitOutdoors);
+            corners.AddRange(second.Corners.Select((c, i) => i == 0 ? c with { Kind = CornerKind.Turn } : c));
+        }
+
+        double len2 = 0, len3 = 0;
+        for (var i = 1; i < corners.Count; i++)
+        {
+            len2 += corners[i - 1].At.FlatDistanceTo(corners[i].At);
+            len3 += corners[i - 1].At.DistanceTo(corners[i].At);
+        }
+
+        return new PathResult
+        {
+            Status = PathStatus.Ok,
+            Mode = $"{first.Mode}+{second.Mode}",
+            Corners = corners,
+            Length2D = len2,
+            Length3D = len3,
+            StraightDistance = corners[0].At.FlatDistanceTo(corners[^1].At),
+            MinClearance = double.IsNaN(first.MinClearance) ? second.MinClearance : first.MinClearance,
+            Cells = first.Cells.Concat(second.Cells).ToList(),
+            Note = "stitched through a building doorway",
+            ElapsedMs = first.ElapsedMs + second.ElapsedMs,
+            PortalsAvoided = first.PortalsAvoided + second.PortalsAvoided,
+        };
     }
 
     private static PathResult Failure(PathStatus status, string note) => new() { Status = status, Note = note };

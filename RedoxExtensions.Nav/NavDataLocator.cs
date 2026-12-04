@@ -387,7 +387,7 @@ public static class NavDataLocator
 
     /// <summary>navdata/local.json; empty when missing, and with a warning when it isn't valid JSON (a hand-written
     /// Windows path with single backslashes).</summary>
-    private static Dictionary<string, string> ReadLocal(string? monoRoot, Func<string, bool> fileExists, List<string> warnings)
+    internal static Dictionary<string, string> ReadLocal(string? monoRoot, Func<string, bool> fileExists, List<string> warnings)
     {
         if (monoRoot == null)
             return new Dictionary<string, string>();
