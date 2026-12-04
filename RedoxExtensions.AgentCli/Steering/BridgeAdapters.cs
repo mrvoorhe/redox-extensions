@@ -1,5 +1,9 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text.Json.Nodes;
+
+using RedoxExtensions.Nav;
 
 namespace RedoxExtensions.AgentCli;
 
@@ -44,4 +48,73 @@ internal sealed class RealWalkClock : IWalkClock
     public long Now => this._clock.ElapsedMilliseconds;
 
     public void Sleep(int ms) => System.Threading.Thread.Sleep(ms);
+}
+
+/// <summary>Lists nearby objects through the bridge's <c>world</c> (the same request as <c>rectl world --class ... --near N</c>).</summary>
+internal sealed class BridgeWorld : IWorldQuery
+{
+    private const int PageSize = 200;
+    private const int MaxObjects = 600;
+    private readonly BridgeClient _client;
+
+    public BridgeWorld(BridgeClient client) => this._client = client;
+
+    public IReadOnlyList<WorldObject> Query(IReadOnlyList<string> classes, double nearMeters)
+    {
+        var list = new List<WorldObject>();
+        var offset = 0;
+        while (true)
+        {
+            var response = this._client.Send("world", new Dictionary<string, JsonNode>
+            {
+                ["scope"] = "landscape",
+                ["class"] = new JsonArray(classes.Select(c => (JsonNode)c).ToArray()),
+                ["maxDistance"] = nearMeters.ToString(CultureInfo.InvariantCulture),
+                ["offset"] = offset,
+                ["limit"] = PageSize,
+            });
+            if (!Cli.IsOk(response))
+                return null;
+            var result = response["result"];
+            foreach (var o in result?["objects"]?.AsArray() ?? new JsonArray())
+            {
+                var nav = o["nav"]?.AsArray();
+                double ew, ns, z;
+                if (nav is { Count: >= 2 })
+                {
+                    ew = nav[0].GetValue<double>();
+                    ns = nav[1].GetValue<double>();
+                    z = nav.Count > 2 ? nav[2].GetValue<double>() : double.NaN;
+                }
+                else if (o["ew"] != null && o["ns"] != null)
+                {
+                    ew = o["ew"].GetValue<double>();
+                    ns = o["ns"].GetValue<double>();
+                    z = double.NaN;
+                }
+                else
+                {
+                    continue;
+                }
+
+                list.Add(new WorldObject(o["name"]?.GetValue<string>() ?? "", o["class"]?.GetValue<string>() ?? "",
+                    WorldPoint.FromNav(ew, ns, z), o["distance"]?.GetValue<double>() ?? 0));
+            }
+
+            if (result?["nextOffset"] is JsonValue next && list.Count < MaxObjects)
+                offset = next.GetValue<int>();
+            else
+                return list;
+        }
+    }
+}
+
+/// <summary>Sends in-game commands through the bridge's <c>exec</c> (the same request as <c>rectl exec</c>).</summary>
+internal sealed class BridgeCommands : IGameCommands
+{
+    private readonly BridgeClient _client;
+
+    public BridgeCommands(BridgeClient client) => this._client = client;
+
+    public bool Exec(string text) => Cli.IsOk(this._client.Send("exec", new Dictionary<string, JsonNode> { ["text"] = text }));
 }

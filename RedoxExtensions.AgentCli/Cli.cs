@@ -80,16 +80,25 @@ public partial class Cli
                                        with "stuck" if it moves under 0.5 m in --stuck ms (default 3000) while
                                        running.  Stop VT first.  Needs rw.
           go to ... --mesh [--z <navz>] [--portals avoid|off|strict] [--into-portal] [--fallback straight|none]
-                           [--allow-detour] [--wall <m>] [--plan-only] [--navdata <dir>] [--overlay <dir>]
-                           [--server <name>] [--no-learned]
+                           [--portal-use auto|first|never] [--allow-detour] [--wall <m>] [--replans <n>]
+                           [--obstacles Npc,Monster] [--doors on|off] [--plan-only] [--navdata <dir>]
+                           [--overlay <dir>] [--server <name>] [--no-learned]
                                        Plans round walls, buildings and trees on the RynthNav navmesh and walks the
                                        path (several points are via points, each planned from where the character
                                        is).  Outdoors and in town buildings; dungeons and places with no mesh fall
                                        back to a straight line (--fallback none fails instead).  Needs NavData (exit
-                                       3 without).  --timeout is per leg here, 0 or absent = automatic.  Stuck
-                                       ends the walk (Phase 2: no replanning yet).  --z is the height of the last
-                                       point in VT units (meters/240).  --plan-only prints the plan from the current
-                                       pose and doesn't move.  The JSON adds a "mesh" object with each leg's corners.
+                                       3 without).  --timeout is per leg here, 0 or absent = automatic.  When
+                                       stuck it opens a door next to it (/ub usel Door; --doors off to stop that),
+                                       marks the spot, steps aside and plans again, up to --replans times a leg
+                                       (default 4; 3 m of progress resets the count), then ends "stuck".  Live
+                                       portals are avoided (--portals); NPCs are bent round, monsters too with
+                                       --obstacles Npc,Monster ("" = none).  Monsters body-blocking give the hint
+                                       "turn combat on": rectl never does.  --into-portal makes the last point a
+                                       portal to enter: it walks in and, if that doesn't teleport, uses it with
+                                       /ub usel <portal name> (--portal-use auto, first = walk to 2 m and use, never
+                                       = walk in only).  --z is the height of the last point in VT units
+                                       (meters/240).  --plan-only prints the plan from the current pose and doesn't
+                                       move.  The JSON adds a "mesh" object with each leg's corners.
           net [off] [--server <types>] [--client <types>]
                                        Show or set which network messages are journaled as "net" events.  Types
                                        are hex (F7B0 game events, F7B1 game actions) or "all".  Resets on reload.

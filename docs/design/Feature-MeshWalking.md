@@ -68,3 +68,50 @@ shows the header of a tile: C6A9, A9B4 and 3032 all read `walkableRadius 0.5`.
 time and always run.  `NavData` tests read the machine's NavData (found as above) and `legs.json`
 (`REDOX_NAV_LEGS`, else `<mono-root>/navdata/fixtures/legs.json`, else `<mono-root>/../RynthNavData/groundtruth/`)
 and are skipped when those are absent.
+
+## Walking: `rectl go to --mesh`
+
+`rectl go to <ew> <ns> [...] --mesh` plans each leg from where the character stands and follows the corners with the key
+steering of plain `go to`.  `MeshWalker` is the state machine (Plan, Follow, Fallback), `WorldObstacles` turns `world`
+results into circles; `MeshWalkerTests` runs both against `FakeGame`, a simulated character on virtual time.
+
+### When stuck (`--replans <n>`, default 4, `--doors on|off`)
+
+Under 0.6 m moved in 1.2 s while running is a stuck event.  A leg has `--replans` tries; 3 m of progress toward the
+goal resets them.  On each event it asks `world --class Door,Npc,Monster,Portal --near 6` what is in the way:
+
+* a **Door** within 4 m and roughly ahead: `exec /ub usel Door`, wait 800 ms, drive on.  Not a try, not marked, at most 2
+  per leg; the third time it is marked with "door didn't open";
+* a **Monster** within 3 m ahead: a blocked spot that lasts 20 s.  Two monster blocks within 30 s put
+  `"hint": "monsters body-blocking; turn combat on"` in the result.  rectl never turns combat on;
+* an **Npc** within 3 m ahead: a blocked spot with no expiry, and the NPC becomes a soft obstacle for the rest of the walk;
+* anything else is an unseen obstacle.
+
+A blocked spot is a hard circle (r 2.5 m) 3.5 m ahead of the last drive heading, at most 12 per walk.  Then it steps
+aside (`PathTools.UnstickHeading`, sides alternating, at most 1.6 s) and plans again with every circle.  After the last
+try it ends `stuck`; the hint gives the position, heading and the last three spots.  A straight fallback leg (or a gap
+leg) does the same steps but walks straight on instead of planning.  Blocked spots are not written to the learned
+layer yet.
+
+### Obstacles from the world (`--obstacles`, default `Npc`)
+
+Before each plan and every 5 s while following, one `world --class Portal,<obstacle classes> --near 120` request.
+Portals are hard circles (r 4 m), except the `--into-portal` target (within 15 m of the goal).  NPCs are soft circles
+(r 1.2 m, the path bends round them), monsters soft circles (r 1.5 m) only when `--obstacles` lists `Monster`.  An overlay
+avoid entry's `names` is a template: a live object with one of those names gets that entry's circle.  A new hard circle
+within 10 m of the rest of the path plans again (not a stuck try).
+
+### Portals (`--portals`, `--into-portal`, `--portal-use`)
+
+* `avoid` (default): Atlas portals 5 m clear, live ones 4 m.  With no way round, the path goes through and the result
+  says `"portalFellBack": true`.  `strict` refuses (`noMesh` with the note "no way round the portals"; it never walks a
+  straight line instead).  `off` has no portal circles.
+* `--into-portal`: the last point is a portal.  Arrival is the teleport (`teleported`, exit 0).  The portal is the nearest
+  `Portal` within 5 m of the goal; its exact name goes into `/ub usel <name>`.
+  * `auto` (default), landscape portal: walk to 1 m.  No teleport within 2 s, or stuck within 3 m of it: use it and wait up
+    to 5 s.  Then back 2 m, forward again, use once more.  Then `portalNoTeleport`.
+  * `auto` for a portal in a building or dungeon, and `first`: stop within 2 m, use it, retry once after 3 s, then
+    `portalNoTeleport`.
+  * `never`: walk in and nudge only (what a VT nav does).
+  * The leg records `portalEntry` (`walk`, `use`, `walk+use`) and `portalUses`.
+* An unplanned teleport is `portaled`.

@@ -64,13 +64,29 @@ public partial class Cli
             return false;
         }
 
-        if ((parsed.Get("portal-use") ?? "auto").ToLowerInvariant() is not ("auto" or "first" or "never"))
+        var portalUse = (parsed.Get("portal-use") ?? "auto").ToLowerInvariant() switch
+        {
+            "auto" => (PortalUse?)PortalUse.Auto,
+            "first" => PortalUse.First,
+            "never" => PortalUse.Never,
+            _ => null,
+        };
+        if (portalUse == null)
         {
             error = "--portal-use takes auto, first or never";
             return false;
         }
 
-        if ((parsed.Get("doors") ?? "on").ToLowerInvariant() is not ("on" or "off"))
+        var obstacles = (parsed.Get("obstacles") ?? "Npc").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(c => c.ToLowerInvariant() switch { "npc" => "Npc", "monster" => "Monster", _ => c }).Distinct().ToList();
+        if (obstacles.FirstOrDefault(c => c is not ("Npc" or "Monster")) is { } unknown)
+        {
+            error = $"--obstacles takes Npc and/or Monster (comma separated; \"\" for none), not '{unknown}'";
+            return false;
+        }
+
+        var doors = (parsed.Get("doors") ?? "on").ToLowerInvariant();
+        if (doors is not ("on" or "off"))
         {
             error = "--doors takes on or off";
             return false;
@@ -99,6 +115,10 @@ public partial class Cli
             Portals = portals.Value,
             WallClearance = double.IsNaN(wall) ? new PathOptions().WallClearance : wall,
             IntoPortal = parsed.Has("into-portal"),
+            PortalUse = portalUse.Value,
+            Replans = parsed.GetInt("replans") ?? 4,
+            Obstacles = obstacles,
+            Doors = doors == "on",
             GoalZ = double.IsNaN(goalZ) ? double.NaN : goalZ * WorldPoint.MetersPerNavUnit,
         };
         return true;
@@ -132,7 +152,8 @@ public partial class Cli
             var clock = Stopwatch.StartNew();
             var steerer = new KeySteerer(new BridgeKeys(client), forward, turnLeft, turnRight, clock);
             var walker = new MeshWalker(data, data.CreatePlanner(), new BridgePoses(this, client), steerer, new RealWalkClock(clock),
-                options, () => this._moveCancelled);
+                options, () => this._moveCancelled,
+                new BridgeWorld(client), new BridgeCommands(client));
             var goals = points.Select(p => WorldPoint.FromNav(p.Ew, p.Ns)).ToList();
             var result = planOnly ? walker.PlanOnly(goals) : walker.Run(goals);
             if (result.Start == null)
@@ -159,7 +180,6 @@ public partial class Cli
         var leg = result.Legs[^1];
         var detail = leg.Outcome switch
         {
-            "stuck" => leg.Blocked.Count > 0 ? $": {leg.Blocked[^1].Why}" : "",
             "timeout" => " (--timeout is per leg)",
             _ => "",
         };
@@ -191,6 +211,10 @@ public partial class Cli
             json["planOnly"] = true;
         if (result.Outcome != null)
             json[result.Outcome] = true;
+        if (result.Legs.Any(l => l.PortalFellBack))
+            json["portalFellBack"] = true;
+        if (result.Legs.Select(l => l.Hint).FirstOrDefault(h => h != null) is { } hint)
+            json["hint"] = hint;
         json["mesh"] = new JsonObject
         {
             ["navdata"] = new JsonObject
@@ -224,12 +248,19 @@ public partial class Cli
                 var nav = b.At.ToNav();
                 return (JsonNode)new JsonObject { ["ew"] = J(nav.Ew, 5), ["ns"] = J(nav.Ns, 5), ["r"] = b.Radius, ["kind"] = b.Kind, ["why"] = b.Why };
             }).ToArray()),
+            ["tries"] = leg.Tries,
             ["doorsUsed"] = leg.DoorsUsed,
             ["fallback"] = leg.Fallback,
             ["detourGuard"] = plan?.DetourGuardTripped ?? false,
             ["portalFellBack"] = leg.PortalFellBack,
             ["outcome"] = leg.Outcome,
         };
+        if (leg.PortalEntry != null)
+        {
+            json["portalEntry"] = leg.PortalEntry;
+            json["portalUses"] = leg.PortalUses;
+        }
+
         if (!string.IsNullOrEmpty(plan?.Note))
             json["note"] = plan.Note;
         if (leg.Hint != null)

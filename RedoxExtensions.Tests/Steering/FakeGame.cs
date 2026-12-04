@@ -4,16 +4,18 @@ using System.Linq;
 using System.Text.Json.Nodes;
 
 using RedoxExtensions.AgentCli;
+using RedoxExtensions.Nav;
 
 namespace RedoxExtensions.Tests.Steering;
 
 /// <summary>
 /// A simulated character on virtual time for <see cref="KeySteerer"/> and <see cref="MeshWalker"/>: a kinematic model
 /// (11.5 m/s with a 300 ms speed-up, 130 degrees a second, keys held as leases like the plugin holds them), walls
-/// as segments it can't cross (a blocked move is what "stuck" looks like), pose jumps for teleports and portals that
-/// teleport on walk-in.  World meters, like Pose.WorldX/WorldY.
+/// as segments it can't cross (a blocked move is what "stuck" looks like), pose jumps for teleports, portals that
+/// teleport on walk-in, on <c>/ub usel &lt;name&gt;</c> or both, doors that open on <c>/ub usel Door</c>, and NPCs and
+/// monsters as discs.  It answers <c>world</c> queries and takes <c>exec</c> commands.  World meters, like Pose.WorldX/WorldY.
 /// </summary>
-internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
+internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQuery, IGameCommands
 {
     public const string Forward = "DIK_W";
     public const string TurnLeft = "DIK_A";
@@ -21,7 +23,17 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
 
     public readonly record struct Wall(double X1, double Y1, double X2, double Y2);
 
-    public readonly record struct Portal(double X, double Y, double Radius, double ToX, double ToY);
+    /// <summary>A portal: <c>WalkIn</c> teleports on entering the radius, <c>CanUse</c> on <c>/ub usel Name</c> from within <see cref="UseRange"/>.</summary>
+    public readonly record struct Portal(double X, double Y, double Radius, double ToX, double ToY, string Name = "Portal", bool WalkIn = true, bool CanUse = true);
+
+    /// <summary>An NPC or monster (<c>Class</c> Npc or Monster); with a <c>BlockRadius</c> it is a disc the character can't enter.</summary>
+    public readonly record struct Thing(string Name, string Class, double X, double Y, double BlockRadius = 0);
+
+    /// <summary>A door that is a wall until <c>/ub usel Door</c> from within 5 m.</summary>
+    public sealed record Door(double X, double Y, Wall Closes);
+
+    /// <summary>How near the character must be for a use to reach a portal or door.</summary>
+    public double UseRange { get; set; } = 12;
 
     private const int SubStepMs = 10;
 
@@ -58,6 +70,19 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
 
     public List<Portal> Portals { get; } = new();
 
+    public List<Thing> Things { get; } = new();
+
+    public List<Door> Doors { get; } = new();
+
+    /// <summary>Every command sent through <see cref="Exec"/>.</summary>
+    public List<string> Commands { get; } = new();
+
+    /// <summary>Every <c>world</c> query: the classes and the distance.</summary>
+    public List<(string Classes, double Near)> WorldQueries { get; } = new();
+
+    /// <summary>What <see cref="Exec"/> answers.</summary>
+    public bool ExecOk { get; set; } = true;
+
     /// <summary>Moves the walls stopped.</summary>
     public int Collisions { get; private set; }
 
@@ -77,6 +102,11 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
 
     public void TeleportAt(long at, double x, double y) => this._teleports.Add((at, x, y));
 
+    private readonly List<(long At, Action Do)> _scheduled = new();
+
+    /// <summary>Runs <paramref name="action"/> once the virtual clock reaches <paramref name="at"/> (a portal that appears, say).</summary>
+    public void At(long at, Action action) => this._scheduled.Add((at, action));
+
     public bool Held => this._leases.Any(l => l.Value > this.Now);
 
     public void Sleep(int ms) => this.Advance(ms);
@@ -94,6 +124,47 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
     {
         foreach (var key in keys)
             this._leases.Remove(key);
+    }
+
+    public IReadOnlyList<WorldObject> Query(IReadOnlyList<string> classes, double nearMeters)
+    {
+        this.WorldQueries.Add((string.Join(",", classes), nearMeters));
+        bool Wanted(string cls) => classes.Any(c => string.Equals(c, cls, StringComparison.OrdinalIgnoreCase));
+        double Dist(double x, double y) => Math.Sqrt(Math.Pow(x - this.X, 2) + Math.Pow(y - this.Y, 2));
+        var all = new List<WorldObject>();
+        if (Wanted("Portal"))
+            all.AddRange(this.Portals.Select(p => new WorldObject(p.Name, "Portal", new WorldPoint(p.X, p.Y), Dist(p.X, p.Y))));
+        if (Wanted("Door"))
+            all.AddRange(this.Doors.Where(d => this.Walls.Contains(d.Closes)).Select(d => new WorldObject("Door", "Door", new WorldPoint(d.X, d.Y), Dist(d.X, d.Y))));
+        all.AddRange(this.Things.Where(t => Wanted(t.Class)).Select(t => new WorldObject(t.Name, t.Class, new WorldPoint(t.X, t.Y), Dist(t.X, t.Y))));
+        return all.Where(o => o.Distance <= nearMeters).OrderBy(o => o.Distance).ToList();
+    }
+
+    public bool Exec(string text)
+    {
+        this.Commands.Add(text);
+        if (!this.ExecOk)
+            return false;
+        if (text == "/ub usel Door")
+        {
+            var door = this.Doors.Where(d => this.Walls.Contains(d.Closes))
+                .OrderBy(d => Math.Sqrt(Math.Pow(d.X - this.X, 2) + Math.Pow(d.Y - this.Y, 2))).FirstOrDefault();
+            if (door != null && Math.Sqrt(Math.Pow(door.X - this.X, 2) + Math.Pow(door.Y - this.Y, 2)) <= 5)
+                this.Walls.Remove(door.Closes);
+        }
+        else if (text.StartsWith("/ub usel ", StringComparison.Ordinal))
+        {
+            var name = text.Substring("/ub usel ".Length);
+            var portal = this.Portals.FirstOrDefault(p => p.CanUse && p.Name == name
+                && Math.Sqrt(Math.Pow(p.X - this.X, 2) + Math.Pow(p.Y - this.Y, 2)) <= this.UseRange);
+            if (portal != default)
+            {
+                this.X = portal.ToX;
+                this.Y = portal.ToY;
+            }
+        }
+
+        return true;
     }
 
     public bool TryRead(out Cli.Pose pose, out int exit)
@@ -126,6 +197,12 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
         for (var left = ms; left > 0; left -= SubStepMs)
         {
             var dt = Math.Min(SubStepMs, left);
+            foreach (var item in this._scheduled.Where(t => t.At <= this.Now + dt).ToList())
+            {
+                this._scheduled.Remove(item);
+                item.Do();
+            }
+
             foreach (var teleport in this._teleports.Where(t => t.At <= this.Now + dt).ToList())
             {
                 this.X = teleport.X;
@@ -143,7 +220,8 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
                 var h = this.Heading * Math.PI / 180;
                 var nx = this.X + Math.Sin(h) * speed * dt / 1000.0;
                 var ny = this.Y + Math.Cos(h) * speed * dt / 1000.0;
-                if (this.Walls.Any(w => Crosses(this.X, this.Y, nx, ny, w)))
+                if (this.Walls.Any(w => Crosses(this.X, this.Y, nx, ny, w))
+                    || this.Things.Any(t => t.BlockRadius > 0 && Math.Sqrt(Math.Pow(t.X - nx, 2) + Math.Pow(t.Y - ny, 2)) < t.BlockRadius))
                 {
                     this.Collisions++;
                 }
@@ -160,7 +238,7 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock
             }
 
             this.Now += dt;
-            var portal = this.Portals.FirstOrDefault(p => Math.Sqrt(Math.Pow(p.X - this.X, 2) + Math.Pow(p.Y - this.Y, 2)) <= p.Radius);
+            var portal = this.Portals.FirstOrDefault(p => p.WalkIn && Math.Sqrt(Math.Pow(p.X - this.X, 2) + Math.Pow(p.Y - this.Y, 2)) <= p.Radius);
             if (portal != default)
             {
                 this.X = portal.ToX;
