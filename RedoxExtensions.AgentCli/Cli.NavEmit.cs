@@ -170,7 +170,7 @@ public partial class Cli
         result.Provenance["layers"] = location.Layers.Select(l => l.Name).ToList();
         result.Provenance["overlay_hash"] = OverlayHash(location);
         result.Provenance["options_hash"] = Sha1(optionsJson.ToJsonString(NavEmitCompact));
-        result.Provenance["request_hash"] = Sha1(requestText);
+        result.Provenance["request_hash"] = Sha1(requestText.Replace("\r\n", "\n"));
         result.Provenance["tiles"] = tiles;
     }
 
@@ -188,7 +188,8 @@ public partial class Cli
             foreach (var file in Directory.EnumerateFiles(layer.Dir, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
             {
                 sha.AppendData(Encoding.UTF8.GetBytes(layer.Name + "/" + Path.GetRelativePath(layer.Dir, file).Replace('\\', '/')));
-                sha.AppendData(File.ReadAllBytes(file));
+                // LF only, so a CRLF checkout (git autocrlf on Windows) hashes the same as macOS
+                sha.AppendData(Encoding.UTF8.GetBytes(File.ReadAllText(file, Encoding.UTF8).Replace("\r\n", "\n")));
             }
         }
 

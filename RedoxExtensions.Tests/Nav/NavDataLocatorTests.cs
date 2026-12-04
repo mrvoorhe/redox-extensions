@@ -48,10 +48,16 @@ public class NavDataLocatorTests : TemporaryDirectoryPerTestTestSuite
         {
             NavDataDir = options.NavDataDir, OverlayDir = options.OverlayDir, Server = options.Server,
             UseLearned = options.UseLearned, StrictLock = options.StrictLock, Windows = options.Windows,
-            MonoRoot = options.MonoRoot ?? _mono, DirExists = options.DirExists, FileExists = options.FileExists,
+            MonoRoot = options.MonoRoot ?? _mono,
+            DirExists = options.DirExists ?? (p => !UnderRynthCoreDefault(p) && Directory.Exists(p)),
+            FileExists = options.FileExists ?? (p => !UnderRynthCoreDefault(p) && File.Exists(p)),
         };
         return NavDataLocator.Resolve(withRoot, name => env.TryGetValue(name, out var v) ? v : null, out why);
     }
+
+    // A real RynthCore install on the test machine must not leak into the results.
+    private static bool UnderRynthCoreDefault(string path) =>
+        path.StartsWith("C:\\Games\\RynthCore", StringComparison.OrdinalIgnoreCase);
 
     private NavDataLocation Resolve(Dictionary<string, string> env = null) =>
         this.Resolve(new NavDataOptions(), env ?? new Dictionary<string, string>(), out _);
@@ -158,18 +164,18 @@ public class NavDataLocatorTests : TemporaryDirectoryPerTestTestSuite
         var configured = "D:\\Rynth\\NavData";
         File.WriteAllText(Path.Combine(appData, "RynthCore", "rynthnav.json"), "{ /* c */ \"NavDataDir\": \"D:\\\\Rynth\\\\NavData\" }");
         var dirs = new HashSet<string> { configured, "C:\\Games\\RynthCore\\NavData" };
-        var files = new HashSet<string> { configured + "/navgraph.bin", "C:\\Games\\RynthCore\\NavData/navgraph.bin" };
+        var files = new HashSet<string> { Path.Combine(configured, "navgraph.bin"), Path.Combine("C:\\Games\\RynthCore\\NavData", "navgraph.bin") };
         var options = new NavDataOptions
         {
             Windows = true,
-            DirExists = p => dirs.Contains(p) || Directory.Exists(p),
-            FileExists = p => files.Contains(p) || File.Exists(p),
+            DirExists = p => dirs.Contains(p) || (!UnderRynthCoreDefault(p) && Directory.Exists(p)),
+            FileExists = p => files.Contains(p) || (!UnderRynthCoreDefault(p) && File.Exists(p)),
         };
         var env = new Dictionary<string, string> { ["APPDATA"] = appData };
 
         Assert.That(this.Resolve(options, env, out _).Source, Is.EqualTo("rynthnav.json"));
 
-        files.Remove(configured + "/navgraph.bin");
+        files.Remove(Path.Combine(configured, "navgraph.bin"));
         var fallback = this.Resolve(options, env, out _);
         Assert.That((fallback.Dir, fallback.Source), Is.EqualTo(("C:\\Games\\RynthCore\\NavData", "default-rynthcore")));
     }
@@ -180,7 +186,8 @@ public class NavDataLocatorTests : TemporaryDirectoryPerTestTestSuite
         var appData = Path.Combine(this.TestTemporaryDirectory, "appdata");
         Directory.CreateDirectory(Path.Combine(appData, "RynthCore"));
         File.WriteAllText(Path.Combine(appData, "RynthCore", "rynthnav.json"), "{\"navDataDir\": \"/x\"}");
-        Assert.That(this.Resolve(new() { ["APPDATA"] = appData }).Source, Is.EqualTo("default-sibling"));
+        var location = this.Resolve(new NavDataOptions { Windows = false }, new() { ["APPDATA"] = appData }, out _);
+        Assert.That(location.Source, Is.EqualTo("default-sibling"));
     }
 
     [Test]
