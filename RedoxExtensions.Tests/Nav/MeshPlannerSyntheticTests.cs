@@ -145,6 +145,20 @@ public class MeshPlannerSyntheticTests
     }
 
     [Test]
+    public void IndoorCellOutsideItsLandblockIsADungeon()
+    {
+        // Town Network: landblock 0x0007 has a walkable corner tile, but its cells sit at y -74, outside it.
+        using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 192, 192));
+        using var data = world.Open();
+        var hub = new CellPos(0x0000016E, 100, -74, 0);
+        var house = new CellPos(0x00000105, 100, 74, 0);
+
+        Assert.That(data.GetTileKind(0x0000), Is.EqualTo(TileKind.Walkable));
+        Assert.That(data.Classify(hub.Landcell, hub.ToWorld()), Is.EqualTo(LocationKind.Dungeon));
+        Assert.That(data.Classify(house.Landcell, house.ToWorld()), Is.EqualTo(LocationKind.BuildingInterior));
+    }
+
+    [Test]
     public void MissingTilesAreNoDataAndNotFetchedInASubset()
     {
         using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 100, 100));
