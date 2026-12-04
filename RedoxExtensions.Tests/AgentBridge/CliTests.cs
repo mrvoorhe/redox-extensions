@@ -839,6 +839,46 @@ public class CliTests
     }
 
     [Test]
+    public void GoToMeshChecksItsOptionsBeforeTouchingNavDataOrTheCharacter()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var presses = 0;
+        bridge.Handlers.Register("key", _ =>
+        {
+            presses++;
+            return null;
+        });
+        var keymap = this.MovementKeymap();
+
+        Assert.That(this.Run("go", "forward", "--mesh", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage), "--mesh goes with go to");
+        Assert.That(this.Run("go", "to", "1", "2", "--plan-only", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage), "--plan-only needs --mesh");
+        Assert.That(this.Run("go", "to", "1", "2", "--mesh", "--portals", "sometimes", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("go", "to", "1", "2", "--mesh", "--fallback", "maybe", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("go", "to", "1", "2", "--mesh", "--z", "high", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("go", "to", "1", "2", "--mesh", "--timeout", "-5", "--keymap", keymap).Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(presses, Is.Zero);
+    }
+
+    [Test]
+    public void GoToMeshWithoutNavDataExitsThreeAndNeverMoves()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var presses = 0;
+        bridge.Handlers.Register("key", _ =>
+        {
+            presses++;
+            return null;
+        });
+        var empty = Path.Combine(this._directory, "no-navdata");
+        Directory.CreateDirectory(empty);
+
+        var (exit, _, error) = this.Run("go", "to", "1", "2", "--mesh", "--navdata", empty, "--keymap", this.MovementKeymap());
+
+        Assert.That(exit, Is.EqualTo(Cli.ExitNoData), error);
+        Assert.That(presses, Is.Zero);
+    }
+
+    [Test]
     public void NavCoordinatesMatchVtnav()
     {
         // vtnav.nav_coord: landcell 0xA9B4001A, x 50, y 60 -> ((169-127)*192 + 50 - 84) / 240, ((180-127)*192 + 60 - 84) / 240

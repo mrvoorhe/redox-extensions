@@ -7,6 +7,8 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 
+using RedoxExtensions.Nav;
+
 namespace RedoxExtensions.AgentCli;
 
 /// <summary>
@@ -42,7 +44,7 @@ public partial class Cli
     /// <summary>How often a held key's lease is renewed, well inside the lease.</summary>
     private const int MoveRenewMs = 400;
 
-    private const int MovePollMs = 100;
+    internal const int MovePollMs = 100;
 
     /// <summary>Ends a turn this close to the wanted heading.</summary>
     public const double TurnToleranceDegrees = 5;
@@ -55,7 +57,7 @@ public partial class Cli
     private const int DefaultMoveTimeoutMs = 30000;
 
     /// <summary>Time to let the character come to rest before reading where it ended up.</summary>
-    private const int MoveSettleMs = 400;
+    internal const int MoveSettleMs = 400;
 
     /// <summary>Meters per landblock: landblock coordinates step 192 m.</summary>
     private const double LandblockMeters = 192;
@@ -70,26 +72,26 @@ public partial class Cli
     public const double RunMaxOffDegrees = 30;
 
     /// <summary>The same within <see cref="CloseMeters"/> of the last point, so it doesn't circle it.</summary>
-    private const double CloseRunMaxOffDegrees = 15;
+    internal const double CloseRunMaxOffDegrees = 15;
 
-    private const double CloseMeters = 8;
+    internal const double CloseMeters = 8;
 
     /// <summary>go to steers while running once the target is this far off the heading.</summary>
-    private const double SteerDegrees = 4;
+    internal const double SteerDegrees = 4;
 
     /// <summary>
     /// Run speed and turn rate go to assumes until it has measured them: Valdor ran 11.5 m in 1 s and turned about 130
     /// degrees a second.  They only size the last key leases, so a wrong guess costs an extra step, not a miss.
     /// </summary>
-    private const double AssumedRunSpeed = 0.0115;   // meters a ms
+    internal const double AssumedRunSpeed = 0.0115;   // meters a ms
 
-    private const double AssumedTurnRate = 0.13;     // degrees a ms
+    internal const double AssumedTurnRate = 0.13;     // degrees a ms
 
     /// <summary>Shortest key press go to sends: a tap.</summary>
-    private const int MinLeaseMs = 50;
+    internal const int MinLeaseMs = 50;
 
     /// <summary>Speed and turn rate are measured only after the key has been down this long (past the speed-up).</summary>
-    private const int MeasureAfterMs = 300;
+    internal const int MeasureAfterMs = 300;
 
     private volatile bool _moveCancelled;
 
@@ -101,13 +103,22 @@ public partial class Cli
             return ExitUsage;
         }
 
+        var first = parsed.Positionals[0].ToLowerInvariant();
+        if ((parsed.Has("mesh") || parsed.Has("plan-only")) && (first != "to" || !parsed.Has("mesh")))
+        {
+            this._err.WriteLine("--mesh and --plan-only go with go to, e.g. rectl go to 42.1 -33.7 --mesh");
+            return ExitUsage;
+        }
+
+        // A plan-only walk presses no keys, so it needs no keymap.
+        var planOnly = first == "to" && parsed.Has("plan-only");
         var path = parsed.Get("keymap") ?? DefaultKeymapPath();
-        if (!File.Exists(path))
+        if (!planOnly && !File.Exists(path))
         {
             this._err.WriteLine($"No keymap at {path}.  Use --keymap <path>");
             return ExitFailed;
         }
-        var lines = File.ReadAllLines(path);
+        var lines = planOnly ? Array.Empty<string>() : File.ReadAllLines(path);
 
         string KeyFor(string action)
         {
@@ -116,8 +127,6 @@ public partial class Cli
                 this._err.WriteLine($"{path} binds no plain keyboard key to {action}");
             return key;
         }
-
-        var first = parsed.Positionals[0].ToLowerInvariant();
 
         if (first == "to")
         {
@@ -150,11 +159,13 @@ public partial class Cli
                 return ExitUsage;
             }
 
-            var forward = KeyFor(MoveActions["forward"]);
-            var turnLeft = KeyFor(MoveActions["turnleft"]);
-            var turnRight = KeyFor(MoveActions["turnright"]);
+            var forward = planOnly ? "" : KeyFor(MoveActions["forward"]);
+            var turnLeft = planOnly ? "" : KeyFor(MoveActions["turnleft"]);
+            var turnRight = planOnly ? "" : KeyFor(MoveActions["turnright"]);
             if (forward == null || turnLeft == null || turnRight == null)
                 return ExitFailed;
+            if (parsed.Has("mesh"))
+                return this.WithMoveCancel(() => this.GoToMesh(instance, parsed, points, radius, stuckMs, forward, turnLeft, turnRight));
             var pointTimeoutMs = parsed.GetInt("timeout") ?? DefaultGoToTimeoutMs;
             return this.WithMoveCancel(() => this.GoTo(instance, points, radius, stuckMs, pointTimeoutMs, forward, turnLeft, turnRight));
         }
@@ -525,26 +536,15 @@ public partial class Cli
         string forward, string turnLeft, string turnRight)
     {
         using var client = Connect(instance, DefaultWaitTimeoutMs);
-        var leases = new Dictionary<string, long>();  // key -> when its lease ends, on clock
         var clock = Stopwatch.StartNew();
-        double? speed = null;     // meters a ms
-        double? turnRate = null;  // degrees a ms
-        var forwardSince = -1L;
-        var turnSince = -1L;
+        var steerer = new KeySteerer(new BridgeKeys(client), forward, turnLeft, turnRight, clock);
+        var poses = new BridgePoses(this, client);
         var results = new List<JsonNode>();
         string outcome = null;
 
-        bool Active(string key) => leases.TryGetValue(key, out var end) && end > clock.ElapsedMilliseconds;
-
-        void Release(string key)
-        {
-            if (leases.Remove(key))
-                ReleaseKeys(client, new[] { key });
-        }
-
         try
         {
-            if (!this.TryReadPose(client, out var start, out var failed))
+            if (!poses.TryRead(out var start, out var failed))
                 return failed;
             var pose = start;
             var poseAt = clock.ElapsedMilliseconds;
@@ -552,11 +552,9 @@ public partial class Cli
             for (var i = 0; i < points.Count && outcome == null; i++)
             {
                 var last = i == points.Count - 1;
-                var targetX = NavToWorld(points[i].Ew);
-                var targetY = NavToWorld(points[i].Ns);
-                var pointStart = clock.ElapsedMilliseconds;
-                Pose anchor = null;
-                var anchorAt = 0L;
+                var target = new WorldPoint(NavToWorld(points[i].Ew), NavToWorld(points[i].Ns));
+                var deadline = clock.ElapsedMilliseconds + pointTimeoutMs;
+                var stuck = new StuckWatch(StuckMeters, stuckMs);
                 double distance;
 
                 while (true)
@@ -564,118 +562,40 @@ public partial class Cli
                     if (this._moveCancelled)
                         return this.Cancelled();
 
-                    var now = clock.ElapsedMilliseconds;
-                    var dx = targetX - pose.WorldX;
-                    var dy = targetY - pose.WorldY;
-                    distance = Math.Sqrt(dx * dx + dy * dy);
-                    var off = SignedAngle(Math.Atan2(dx, dy) * 180 / Math.PI - pose.Heading);
-                    var running = Active(forward);
-                    var lead = running ? (speed ?? AssumedRunSpeed) * MovePollMs : 0;
-
-                    if (!last && distance <= radius + lead)
+                    var step = steerer.Step(pose, target, last, radius, deadline);
+                    distance = step.Distance;
+                    if (step.Kind == SteerKind.Arrived)
                         break;
-                    if (last && distance <= radius + lead)
+                    if (step.Kind == SteerKind.Settle)
                     {
-                        if (!running && !leases.Keys.Any(Active))
-                            break;
-                        foreach (var key in leases.Keys.ToList())
-                            Release(key);
-                        forwardSince = turnSince = -1;
                         Thread.Sleep(MoveSettleMs);
-                        if (!this.TryReadPose(client, out pose, out failed))
+                        if (!poses.TryRead(out pose, out failed))
                             return failed;
                         poseAt = clock.ElapsedMilliseconds;
                         continue;
                     }
-                    if (now - pointStart > pointTimeoutMs)
+                    if (step.Kind == SteerKind.Timeout)
                     {
                         outcome = "timeout";
                         break;
                     }
-
-                    // Turn: toward the target, for a lease that ends about when it faces it.
-                    var wantRun = Math.Abs(off) <= (last && distance < CloseMeters ? CloseRunMaxOffDegrees : RunMaxOffDegrees);
-                    var tolerance = wantRun ? SteerDegrees : TurnToleranceDegrees;
-                    var turnKey = Math.Abs(off) > tolerance ? (off > 0 ? turnRight : turnLeft) : null;
-                    foreach (var key in new[] { turnLeft, turnRight })
-                    {
-                        if (key != turnKey && leases.ContainsKey(key))
-                        {
-                            Release(key);
-                            turnSince = -1;
-                        }
-                    }
-                    if (turnKey != null)
-                    {
-                        var lease = Math.Clamp((int)Math.Round((Math.Abs(off) - tolerance / 2) / (turnRate ?? AssumedTurnRate)), MinLeaseMs, MoveLeaseMs);
-                        if (!Active(turnKey))
-                            turnSince = now;
-                        var response = this.SendKey(client, turnKey, lease);
-                        if (response != null)
-                            return this.Report(response);
-                        leases[turnKey] = now + lease;
-                    }
-
-                    // Run: on through a point before the last, up to about the radius of the last.
-                    if (wantRun)
-                    {
-                        var lease = last ? (int)Math.Round((distance - radius / 2) / (speed ?? AssumedRunSpeed)) : MoveLeaseMs;
-                        lease = Math.Clamp(lease, MinLeaseMs, MoveLeaseMs);
-                        if (!running)
-                        {
-                            forwardSince = now;
-                            anchor = null;
-                        }
-                        var response = this.SendKey(client, forward, lease);
-                        if (response != null)
-                            return this.Report(response);
-                        leases[forward] = now + lease;
-                    }
-                    else if (leases.ContainsKey(forward))
-                    {
-                        Release(forward);
-                        forwardSince = -1;
-                    }
+                    if (step.Kind == SteerKind.Refused)
+                        return this.Report(step.Refusal);
 
                     // Stuck: running, but under StuckMeters in stuckMs.
-                    if (wantRun)
+                    if (stuck.Update(pose, step.At, step.WantRun, step.ForwardStarted))
                     {
-                        if (anchor == null || anchor.DistanceTo(pose) >= StuckMeters)
-                        {
-                            anchor = pose;
-                            anchorAt = now;
-                        }
-                        else if (now - anchorAt > stuckMs)
-                        {
-                            outcome = "stuck";
-                            break;
-                        }
-                    }
-                    else
-                    {
-                        anchor = null;
+                        outcome = "stuck";
+                        break;
                     }
 
                     Thread.Sleep(MovePollMs);
                     var before = pose;
                     var beforeAt = poseAt;
-                    if (!this.TryReadPose(client, out pose, out failed))
+                    if (!poses.TryRead(out pose, out failed))
                         return failed;
                     poseAt = clock.ElapsedMilliseconds;
-
-                    var dt = poseAt - beforeAt;
-                    if (dt > 0 && forwardSince >= 0 && beforeAt - forwardSince >= MeasureAfterMs && Active(forward))
-                    {
-                        var v = before.DistanceTo(pose) / dt;
-                        if (v > 0.0005)
-                            speed = speed == null ? v : (speed.Value + v) / 2;
-                    }
-                    if (dt > 0 && turnSince >= 0 && beforeAt - turnSince >= MeasureAfterMs && (Active(turnLeft) || Active(turnRight)))
-                    {
-                        var r = Math.Abs(SignedAngle(pose.Heading - before.Heading)) / dt;
-                        if (r > 0.005)
-                            turnRate = turnRate == null ? r : (turnRate.Value + r) / 2;
-                    }
+                    steerer.Observe(before, beforeAt, pose, poseAt);
                 }
 
                 results.Add(new JsonObject
@@ -691,8 +611,7 @@ public partial class Cli
                         : $"Timed out {distance:0.0} m from point {i + 1} of {points.Count} after {pointTimeoutMs} ms");
             }
 
-            foreach (var key in leases.Keys.ToList())
-                Release(key);
+            steerer.ReleaseAll();
 
             var result = new JsonObject
             {
@@ -702,8 +621,8 @@ public partial class Cli
                 ["end"] = NavJson(pose),
                 ["ms"] = clock.ElapsedMilliseconds,
             };
-            if (speed != null)
-                result["speed"] = Math.Round(speed.Value * 1000, 2);
+            if (steerer.Speed != null)
+                result["speed"] = Math.Round(steerer.Speed.Value * 1000, 2);
             if (outcome != null)
                 result[outcome] = true;
             this.WriteJson(result);
@@ -711,7 +630,7 @@ public partial class Cli
         }
         finally
         {
-            ReleaseKeys(client, leases.Keys);
+            steerer.ReleaseAll();
         }
     }
 
@@ -721,7 +640,7 @@ public partial class Cli
     /// <summary>A world meter (<see cref="Pose.WorldX"/> or WorldY) as a nav coordinate.</summary>
     public static double WorldToNav(double world) => (world - 84 - 127 * LandblockMeters) / 240;
 
-    private static JsonObject NavJson(Pose pose)
+    internal static JsonObject NavJson(Pose pose)
     {
         var json = pose.ToJson();
         json["ew"] = Math.Round(WorldToNav(pose.WorldX), 5);
@@ -730,14 +649,14 @@ public partial class Cli
     }
 
     /// <summary>Presses a key for a lease.  Returns the response if the plugin refused, else null.</summary>
-    private JsonObject SendKey(BridgeClient client, string key, int holdMs)
+    internal JsonObject SendKey(BridgeClient client, string key, int holdMs)
     {
         var response = client.Send("key", new Dictionary<string, JsonNode> { ["key"] = key, ["holdMs"] = holdMs });
         return IsOk(response) ? null : response;
     }
 
     /// <summary>Lets go of keys now, best effort: the plugin's lease lets go of them anyway.</summary>
-    private static void ReleaseKeys(BridgeClient client, IEnumerable<string> keys)
+    internal static void ReleaseKeys(BridgeClient client, IEnumerable<string> keys)
     {
         foreach (var key in keys.ToList())
         {
@@ -771,7 +690,7 @@ public partial class Cli
         return ExitFailed;
     }
 
-    private bool TryReadPose(BridgeClient client, out Pose pose, out int exit)
+    internal bool TryReadPose(BridgeClient client, out Pose pose, out int exit)
     {
         pose = null;
         exit = ExitOk;

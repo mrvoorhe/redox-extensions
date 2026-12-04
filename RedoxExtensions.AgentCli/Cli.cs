@@ -79,6 +79,17 @@ public partial class Cli
                                        (default 1.5 m) of the last.  --timeout is per point (default 60000).  Exit 1
                                        with "stuck" if it moves under 0.5 m in --stuck ms (default 3000) while
                                        running.  Stop VT first.  Needs rw.
+          go to ... --mesh [--z <navz>] [--portals avoid|off|strict] [--into-portal] [--fallback straight|none]
+                           [--allow-detour] [--wall <m>] [--plan-only] [--navdata <dir>] [--overlay <dir>]
+                           [--server <name>] [--no-learned]
+                                       Plans round walls, buildings and trees on the RynthNav navmesh and walks the
+                                       path (several points are via points, each planned from where the character
+                                       is).  Outdoors and in town buildings; dungeons and places with no mesh fall
+                                       back to a straight line (--fallback none fails instead).  Needs NavData (exit
+                                       3 without).  --timeout is per leg here, 0 or absent = automatic.  Stuck
+                                       ends the walk (Phase 2: no replanning yet).  --z is the height of the last
+                                       point in VT units (meters/240).  --plan-only prints the plan from the current
+                                       pose and doesn't move.  The JSON adds a "mesh" object with each leg's corners.
           net [off] [--server <types>] [--client <types>]
                                        Show or set which network messages are journaled as "net" events.  Types
                                        are hex (F7B0 game events, F7B1 game actions) or "all".  Resets on reload.
@@ -751,7 +762,7 @@ public partial class Cli
 
     private static BridgeClient Connect(BridgeInstance instance, int timeoutMs) => new(instance.Port, instance.Token, timeoutMs + 5000);
 
-    private static bool IsOk(JsonObject response) => response["ok"]?.GetValue<bool>() == true;
+    internal static bool IsOk(JsonObject response) => response["ok"]?.GetValue<bool>() == true;
 
     private static bool IsMatched(JsonObject response) => response["result"]?["matched"]?.GetValue<bool>() == true;
 
@@ -833,6 +844,12 @@ public partial class Cli
             ["--portal-at"] = "portal-at",
             ["--points"] = "points",
             ["--builder-prefix"] = "builder-prefix",
+            ["--z"] = "z",
+            ["--portal-use"] = "portal-use",
+            ["--fallback"] = "fallback",
+            ["--replans"] = "replans",
+            ["--obstacles"] = "obstacles",
+            ["--doors"] = "doors",
         };
 
         private static readonly HashSet<string> RepeatedOptions = new() { "via", "avoid" };
@@ -847,6 +864,9 @@ public partial class Cli
             ["--no-avoid-portals"] = "no-avoid-portals",
             ["--allow-plan"] = "allow-plan",
             ["--json"] = "json",
+            ["--mesh"] = "mesh",
+            ["--allow-detour"] = "allow-detour",
+            ["--plan-only"] = "plan-only",
         };
 
         private readonly Dictionary<string, string> _options = new();
