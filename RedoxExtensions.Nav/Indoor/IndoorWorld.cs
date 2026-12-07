@@ -245,6 +245,7 @@ internal sealed class IndoorWorld
                 cell.Floors.Add(poly);
         _passages.Clear();
         _passageBoxes.Clear();
+        _entries.Clear();
     }
 
     /// <summary>Floors of a cell from its own cell structure (not from objects standing in it).</summary>
@@ -253,8 +254,8 @@ internal sealed class IndoorWorld
     /// <summary>Floor polygons that come from static objects; a cell samples them only over its own floor.</summary>
     public readonly HashSet<Vector3[]> ObjectFloors = new(ReferenceEqualityComparer.Instance);
 
-    public bool OverOwnFloor(EnvCell c, float x, float y) =>
-        !OwnFloors.TryGetValue(c.Id, out var own) || own.Count == 0 || own.Any(f => Geo.InsideXY(f, x, y, 0.01f));
+    public bool OverOwnFloor(EnvCell c, float x, float y, float eps = 0.01f) =>
+        !OwnFloors.TryGetValue(c.Id, out var own) || own.Count == 0 || own.Any(f => Geo.InsideXY(f, x, y, eps));
 
     private static bool Overlaps(EnvCell c, Vector3[] p)
     {
@@ -293,7 +294,7 @@ internal sealed class IndoorWorld
     }
 
     /// <summary>The doorway polygons a step from cell a into cell b may pass through: the doorways between them, and
-    /// those into and out of a floorless (open air) cell both open onto.</summary>
+    /// those along a chain of floorless (open air) cells between them.</summary>
     public Vector3[][] Passages(uint a, uint b)
     {
         if (_passages.TryGetValue((a, b), out var known))
@@ -302,19 +303,40 @@ internal sealed class IndoorWorld
         if (Cells.TryGetValue(a, out var ca))
         {
             list.AddRange(DoorwayPolygons(ca, b));
-            foreach (var p in ca.Portals)
-            {
-                if (p.OtherCell == 0xFFFF || p.Polygon.Length < 3 || !Cells.TryGetValue(Full(ca, p.OtherCell), out var x) || x.Floors.Count > 0 || x.Id == b)
-                    continue;
-                var through = DoorwayPolygons(x, b).ToList();
-                if (through.Count == 0)
-                    continue;
-                list.Add(p.Polygon);
-                list.AddRange(through);
-            }
+            foreach (var (to, polys) in AirRoutes(ca))
+                if (to == b)
+                    list.AddRange(polys.Where(p => !list.Contains(p)));
         }
 
         return _passages[(a, b)] = list.ToArray();
+    }
+
+    private const int MaxAirCells = 3;
+
+    /// <summary>The cells beyond the floorless cells next to a (up to <see cref="MaxAirCells"/> of them in a row), each
+    /// with the doorway polygons on the way; a stair top can stand two air cells above its stairwell.</summary>
+    private IEnumerable<(uint To, List<Vector3[]> Polys)> AirRoutes(EnvCell a)
+    {
+        var frontier = new List<(EnvCell Cell, List<Vector3[]> Polys, HashSet<uint> Seen)>();
+        foreach (var p in a.Portals)
+            if (p.OtherCell != 0xFFFF && p.Polygon.Length >= 3 && Cells.TryGetValue(Full(a, p.OtherCell), out var x) && x.Floors.Count == 0)
+                frontier.Add((x, new List<Vector3[]> { p.Polygon }, new HashSet<uint> { a.Id, x.Id }));
+        for (var depth = 0; depth < MaxAirCells && frontier.Count > 0; depth++)
+        {
+            var next = new List<(EnvCell, List<Vector3[]>, HashSet<uint>)>();
+            foreach (var (x, polys, seen) in frontier)
+                foreach (var q in x.Portals)
+                {
+                    if (q.OtherCell == 0xFFFF || q.Polygon.Length < 3 || !Cells.TryGetValue(Full(x, q.OtherCell), out var y) || seen.Contains(y.Id))
+                        continue;
+                    var path = new List<Vector3[]>(polys) { q.Polygon };
+                    yield return (y.Id, path);
+                    if (y.Floors.Count == 0)
+                        next.Add((y, path, new HashSet<uint>(seen) { y.Id }));
+                }
+
+            frontier = next;
+        }
     }
 
     private static readonly float[] Lifts = { 0.6f, 0.3f, 0.05f, 1.2f };
@@ -335,25 +357,59 @@ internal sealed class IndoorWorld
         return false;
     }
 
-    /// <summary>The cells a step out of cell a can land in: its doorway neighbours, and the neighbours of floorless ones.</summary>
+    /// <summary>Does a step from a in cell ca to b in cell cb cross into cb?</summary>
+    public bool Crosses(uint ca, uint cb, Vector3 a, Vector3 b)
+    {
+        if (StepCrosses(Passages(ca, cb), a, b))
+            return true;
+        foreach (var poly in EntryPassages(ca, cb))
+            if (FlatCrossing(poly, a, b))
+                return true;
+        return false;
+    }
+
+    private readonly Dictionary<(uint, uint), Vector3[][]> _entries = new();
+
+    /// <summary>The last doorway polygon on each way from cell a into cell b: the one in b's own wall, floor or ceiling.</summary>
+    private Vector3[][] EntryPassages(uint a, uint b)
+    {
+        if (_entries.TryGetValue((a, b), out var known))
+            return known;
+        var list = new List<Vector3[]>();
+        if (Cells.TryGetValue(a, out var ca))
+        {
+            list.AddRange(DoorwayPolygons(ca, b));
+            foreach (var (to, polys) in AirRoutes(ca))
+                if (to == b && !list.Contains(polys[^1]))
+                    list.Add(polys[^1]);
+        }
+
+        return _entries[(a, b)] = list.ToArray();
+    }
+
+    /// <summary>A flat doorway at the top of a ramp (the ramp rises through a hole in the floor above and meets it at
+    /// the hole's edge): the feet never pass through its plane, so a step crosses it when it crosses the hole's edge in
+    /// plan with both feet within a step of its height.</summary>
+    private static bool FlatCrossing(Vector3[] poly, Vector3 a, Vector3 b)
+    {
+        if (poly.Length < 3 || MathF.Abs(CellDat.Normal(poly).Z) < 0.95f)
+            return false;
+        var h = poly.Average(v => v.Z);
+        if (MathF.Abs(a.Z - h) > StepUp || MathF.Abs(b.Z - h) > StepUp)
+            return false;
+        return Geo.InsideXY(poly, a.X, a.Y, 0.02f) != Geo.InsideXY(poly, b.X, b.Y, 0.02f);
+    }
+
+    /// <summary>The cells a step out of cell a can land in: its doorway neighbours, and the cells beyond floorless ones.</summary>
     public IEnumerable<uint> StepTargets(EnvCell a)
     {
+        var seen = new HashSet<uint>();
         foreach (var p in a.Portals)
-        {
-            if (p.OtherCell == 0xFFFF || p.Polygon.Length < 3 || !Cells.TryGetValue(Full(a, p.OtherCell), out var x))
-                continue;
-            yield return x.Id;
-            if (x.Floors.Count > 0)
-                continue;
-            foreach (var q in x.Portals)
-            {
-                if (q.OtherCell == 0xFFFF || q.Polygon.Length < 3)
-                    continue;
-                var y = Full(x, q.OtherCell);
-                if (y != a.Id && Cells.ContainsKey(y))
-                    yield return y;
-            }
-        }
+            if (p.OtherCell != 0xFFFF && p.Polygon.Length >= 3 && Cells.TryGetValue(Full(a, p.OtherCell), out var x) && seen.Add(x.Id))
+                yield return x.Id;
+        foreach (var (to, _) in AirRoutes(a))
+            if (to != a.Id && seen.Add(to))
+                yield return to;
     }
 
     /// <summary>Dungeon cells, bounds and the doorway table; call after filling <see cref="Cells"/>.</summary>
@@ -460,6 +516,8 @@ internal sealed class IndoorWorld
         {
             if (x < minX - eps || x > maxX + eps || y < minY - eps || y > maxY + eps || !Geo.InsideXY(f, x, y, eps))
                 continue;
+            if (ObjectFloors.Contains(f) && !OverOwnFloor(c, x, y, MathF.Max(eps, 0.01f)))
+                continue;
             var z = Geo.PlaneZ(f, x, y);
             if (best == null || (near != null && MathF.Abs(z - near.Value) < MathF.Abs(best.Value - near.Value)))
                 best = z;
@@ -511,7 +569,7 @@ internal sealed class IndoorWorld
                 var oz = FloorZ(other, p.X, p.Y, prevZ, 0.02f);
                 if (oz == null || !CanStep(prevZ, oz.Value))
                     continue;
-                if (StepCrosses(Passages(cur.Id, oid), pa, new Vector3(p.X, p.Y, oz.Value)))
+                if (Crosses(cur.Id, oid, pa, new Vector3(p.X, p.Y, oz.Value)))
                 {
                     next = other;
                     break;
@@ -572,7 +630,7 @@ internal sealed class IndoorWorld
             if (FloorZ(other, p.X, p.Y, prevZ, 0.02f) is not { } oz || !CanStep(prevZ, oz))
                 continue;
             var az = FloorZ(other, ahead.X, ahead.Y, oz, 0.02f) ?? oz;
-            if (StepCrosses(Passages(cur.Id, oid), back with { Z = prevZ }, ahead with { Z = az }))
+            if (Crosses(cur.Id, oid, back with { Z = prevZ }, ahead with { Z = az }))
                 return (other, oz);
         }
 

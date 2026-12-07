@@ -38,7 +38,7 @@ internal sealed class WalkPlanner
         var r = w.AgentRadius;
         PassClear = r + extra;
         PassPortal = r + extra + 0.25f;
-        SmoothClear = r + extra - 0.10f;
+        SmoothClear = MathF.Max(r + extra - 0.10f, r);
         MustClear = r;
         MustPortal = r + 0.25f;
     }

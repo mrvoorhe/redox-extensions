@@ -213,6 +213,94 @@ public class IndoorSelfTests
         Assert.That(grid.Z[under[0]], Is.EqualTo(0.3f).Within(1e-4));
     }
 
+    /// <summary>A ramp in A rises 0 → 2 m and comes up through a hole (x 4-8) in B's floor at 2 m, meeting it at
+    /// the hole's far edge (Kinoko red 5B460113): the feet never pass through the doorway's plane.</summary>
+    [Test]
+    public void ARampComesUpThroughAHoleInTheFloorAbove()
+    {
+        var w = new IndoorWorld { Landblock = Lb, AgentRadius = 0.5f };
+        var ramp = new[] { new Vector3(0, 0, 0), new Vector3(8, 0, 2), new Vector3(8, 4, 2), new Vector3(0, 4, 0) };
+        var a = new EnvCell { Id = A, Floors = { ramp } };
+        var b = new EnvCell { Id = B, Floors = { Quad(8, -3, 14, 7, 2), Quad(4, -3, 8, 0, 2), Quad(4, 4, 8, 7, 2) } };
+        var hole = Quad(4, 0, 8, 4, 2);
+        Join(a, b, hole);
+        w.Cells[A] = a;
+        w.Cells[B] = b;
+        w.Derive();
+
+        Vector3 top = new(7.98f, 2, 1.995f), beyond = new(8.03f, 2, 2);
+        Assert.That(IndoorWorld.StepCrosses(new[] { hole }, top, beyond), Is.False, "no lift passes through the plane");
+        Assert.That(w.Crosses(A, B, top, beyond), Is.True);
+        Assert.That(w.Crosses(A, B, new Vector3(5, 2, 1.25f), new Vector3(5.05f, 2, 1.26f)), Is.False, "under the hole, not out of it");
+        Assert.That(w.Trace(new Vector3(1, 2, 0.25f), new Vector3(12, 2, 2), A, out var why), Is.EqualTo(new[] { A, B }), why);
+        Assert.That(w.Trace(new Vector3(12, 2, 2), new Vector3(1, 2, 0.25f), B, out why), Is.EqualTo(new[] { B, A }), why);
+        Assert.That(Plan(w, A, new Vector3(1, 2, 0.25f), B, new Vector3(12, 2, 2), new IndoorOptions { ExtraClear = 0 }).Status, Is.EqualTo(PathStatus.Ok));
+    }
+
+    /// <summary>A stair in A climbs to 2 m at x 0, above A's top at 1.5 m, through two floorless cells (X1, X2) to
+    /// the landing L beyond x 0 (aKTGraveyard 482E0105 → 010B → 0117 → 0118).</summary>
+    [Test]
+    public void AStairTopCanStandTwoAirCellsAboveItsStairwell()
+    {
+        const uint X1 = 0x01010103, X2 = 0x01010104, L = 0x01010105;
+        var w = new IndoorWorld { Landblock = Lb, AgentRadius = 0.5f };
+        var stair = new[] { new Vector3(0, 0, 2), new Vector3(10, 0, 0), new Vector3(10, 4, 0), new Vector3(0, 4, 2) };
+        var a = new EnvCell { Id = A, Floors = { stair } };
+        var x1 = new EnvCell { Id = X1 };
+        var x2 = new EnvCell { Id = X2 };
+        var l = new EnvCell { Id = L, Floors = { Quad(-5, 0, 0, 4, 2) } };
+        Join(a, x1, Quad(0, 0, 10, 4, 1.5f));
+        Join(x1, x2, Quad(0, 0, 10, 4, 1.9f));
+        Join(x2, l, Wall(0, 0, 0, 4, 1.9f, 5));
+        foreach (var c in new[] { a, x1, x2, l })
+            w.Cells[c.Id] = c;
+        w.Derive();
+
+        Assert.That(w.StepTargets(a), Does.Contain(L));
+        Assert.That(w.Trace(new Vector3(8, 2, 0.4f), new Vector3(-3, 2, 2), A, out var why), Is.EqualTo(new[] { A, L }), why);
+    }
+
+    /// <summary>A platform a step (0.55 m) up, over floor a solid fills (where a staircase's underside comes within a
+    /// step of its treads): the solid is no nearer the platform's top for being near the floor beneath it.</summary>
+    [Test]
+    public void ClearanceUnderAPlatformDoesNotRiseOntoIt()
+    {
+        var w = new IndoorWorld { Landblock = Lb, AgentRadius = 0.5f, StepUpLimit = 0.6f, StepDownLimit = 1.5f };
+        w.Cells[A] = new EnvCell { Id = A, Floors = { Quad(0, 0, 10, 10, 0), Quad(2, 2, 8, 8, 0.55f) } };
+        w.Derive();
+        w.AddSolid(Footprint.Disc(5, 5, 2.5f, 0, 0.8f, "under the platform"));
+        var grid = new NavGrid(w, new[] { A });
+        var top = grid.Around(5.1f, 5.1f, 0f).Single(i => grid.Z[i] > 0.3f);
+        Assert.That(grid.Clear[top], Is.EqualTo(NavGrid.ClearMax).Within(0.01f));
+        var beneath = grid.Around(5.1f, 5.1f, 0f).Single(i => grid.Z[i] < 0.3f);
+        Assert.That(grid.Clear[beneath], Is.EqualTo(0).Within(0.01f));
+    }
+
+    [Test]
+    public void SmoothingNeverCutsCloserThanTheBody()
+    {
+        var w = TwoRooms();
+        var grid = new NavGrid(w, new[] { A, B });
+        foreach (var extra in new[] { 0f, 0.05f, 0.25f, 0.5f })
+            Assert.That(new WalkPlanner(w, grid, extra).SmoothClear, Is.GreaterThanOrEqualTo(new WalkPlanner(w, grid, extra).MustClear));
+    }
+
+    /// <summary>A stair object overlapping two cells is floor of each only over that cell's own floor, so a point on
+    /// it beyond a cell's doorway is not that cell's (aKTGraveyard 482E010C).</summary>
+    [Test]
+    public void AnObjectFloorIsACellsOnlyOverItsOwnFloor()
+    {
+        var w = TwoRooms();
+        w.AddObjectFloors();
+        var tread = Quad(8, 4, 12, 6, 0.3f);
+        w.ObjectFloors.Add(tread);
+        w.Cells[A].Floors.Add(tread);
+        w.Cells[B].Floors.Add(tread);
+        Assert.That(w.FloorZ(w.Cells[A], 9, 5, 0.3f), Is.EqualTo(0.3f).Within(1e-4));
+        Assert.That(w.FloorZ(w.Cells[A], 11, 5, 0.3f), Is.Null);
+        Assert.That(w.FloorZ(w.Cells[B], 11, 5, 0.3f), Is.EqualTo(0.3f).Within(1e-4));
+    }
+
     [Test]
     public void DensifyBreaksUpARamp()
     {

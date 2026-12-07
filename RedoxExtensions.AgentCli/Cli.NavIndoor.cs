@@ -405,6 +405,12 @@ public partial class Cli
             return o;
         }
 
+        if (located.Any(l => l == null))
+        {
+            o["skipped"] = "passes outdoors";
+            return o;
+        }
+
         var traceFails = new JsonArray();
         if (planner.World(a.Landblock) is { } w)
         {

@@ -44,20 +44,21 @@ public class IndoorDatsTests
     }
 
     /// <summary>The walk the Halls kill-task metas could not find: from the drop to the Daily Portals hub.  VT's
-    /// proven nav for it is 66.8 m and goes through 012F0125.</summary>
+    /// proven nav for it is 66.8 m through 012F0125; the planner takes the shorter ramp (object 0200071A) down
+    /// through 012F0108, about 53 m.</summary>
     [Test]
     public void TheHallsDropReachesTheDailyPortals()
     {
         var pf = Pathfinder();
         var r = pf.FindPath(new CellPos(0x012F0126, 30.1, -60.1, 6.0), new CellPos(0x012F0100, 1.68, -29.78, 0), new IndoorOptions());
         Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
-        Assert.That(r.Length3D, Is.InRange(55.0, 80.0));
-        Assert.That(r.Cells, Does.Contain(0x012F0125u));
+        Assert.That(r.Length3D, Is.InRange(48.0, 80.0));
+        Assert.That(r.Cells, Does.Contain(0x012F0125u).Or.Contain(0x012F0108u));
         Assert.That(r.MinClearance, Is.GreaterThanOrEqualTo(0.45));
 
         var back = pf.FindPath(new CellPos(0x012F0100, 1.68, -29.78, 0), new CellPos(0x012F0126, 30.1, -60.1, 6.0), new IndoorOptions());
         Assert.That(back.Status, Is.EqualTo(PathStatus.Ok), back.Note);
-        Assert.That(back.Length3D, Is.InRange(55.0, 80.0));
+        Assert.That(back.Length3D, Is.InRange(48.0, 80.0));
     }
 
     [Test]

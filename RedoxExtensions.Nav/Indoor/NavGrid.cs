@@ -138,7 +138,7 @@ internal sealed class NavGrid
                 {
                     if (!_w.CanStep(Z[n], Z[m]))
                         continue;
-                    if (CellId[m] != CellId[n] && !IndoorWorld.StepCrosses(_w.Passages(cell.Id, CellId[m]), Pos(n), Pos(m)))
+                    if (CellId[m] != CellId[n] && !_w.Crosses(cell.Id, CellId[m], Pos(n), Pos(m)))
                         continue;
 
                     nbr.Add(m);
@@ -150,7 +150,7 @@ internal sealed class NavGrid
                 {
                     for (var m = Head(_ix[n] + dx, _iy[n] + dy); m >= 0 && !any; m = _nextAt[m])
                         any = _w.CanStep(Z[m], Z[n])
-                              && (CellId[m] == CellId[n] || IndoorWorld.StepCrosses(_w.Passages(CellId[m], cell.Id), Pos(m), Pos(n)));
+                              && (CellId[m] == CellId[n] || _w.Crosses(CellId[m], cell.Id, Pos(m), Pos(n)));
                 }
 
                 if (any)
@@ -167,6 +167,9 @@ internal sealed class NavGrid
 
     private void Clearance()
     {
+        // Floor edges spread along the floor; solids don't, since every node already has its exact distance to them,
+        // and a riser's clearance would leak from the floor under a staircase onto the treads above it.
+        var dist = (float[])Clear.Clone();
         if (Count > 0)
         {
             float minX = X.Min(), maxX = X.Max(), minY = Y.Min(), maxY = Y.Max();
@@ -189,7 +192,6 @@ internal sealed class NavGrid
         }
 
         var pq = new PriorityQueue<int, float>();
-        var dist = (float[])Clear.Clone();
         for (var i = 0; i < Count; i++)
             if (dist[i] < ClearMax)
                 pq.Enqueue(i, dist[i]);
