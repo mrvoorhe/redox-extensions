@@ -210,6 +210,8 @@ internal sealed class MeshPlanner : IPathPlanner
         var list = new List<AvoidArea>();
         foreach (var area in _data.StaticAvoids)
         {
+            if (area.Indoor)
+                continue;
             if (area.ZRange is { } zr)
             {
                 var rel = area.Polygon == null && area.Center.HasZ ? area.Center.Z : 0.0;

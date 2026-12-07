@@ -30,7 +30,16 @@ public sealed record TownNetwork(IReadOnlyList<TownNetItem> Arrivals, IReadOnlyL
 
 public sealed record AvoidArea(string Id, string Kind, WorldPoint Center, double Radius,
                                IReadOnlyList<(double X, double Y)>? Polygon, (double Min, double Max)? ZRange,
-                               bool Hard, IReadOnlyList<string> Names, string Layer);
+                               bool Hard, IReadOnlyList<string> Names, string Layer)
+{
+    /// <summary>The cell position, for a learned spot; one in an indoor cell is an indoor keep-out, not a mesh area.</summary>
+    public CellPos? Cell { get; init; }
+
+    /// <summary>How many sightings a learned spot was made from.</summary>
+    public int Hits { get; init; }
+
+    public bool Indoor => Cell is { IsIndoor: true };
+}
 
 public sealed record ManualLink(string Id, IReadOnlyList<WorldPoint> Points, bool TwoWay, string Layer, double CostFactor = 1.0)
 {
@@ -82,7 +91,7 @@ public sealed class NavOverlay
                                     IEnumerable<OverlayArea>? noMesh = null, IEnumerable<OverlayArea>? portalAvoidOff = null) =>
         new(avoid, links, noMesh, portalAvoidOff, null, null, null);
 
-    public static NavOverlay Load(NavDataLocation loc)
+    public static NavOverlay Load(NavDataLocation loc, DateTime? nowUtc = null, double learnedMaxAgeDays = LearnedLayer.DefaultMaxAgeDays)
     {
         var warnings = new List<string>();
         var avoid = new List<AvoidArea>();
@@ -164,6 +173,22 @@ public sealed class NavOverlay
                     if (removed == 0)
                         warnings.Add($"overlay-unmatched: disable {id} ({layer.Name})");
                     seen.Remove(id);
+                }
+
+                if (layer.Name == "learned")
+                {
+                    var blocked = Path.Combine(layer.Dir, LearnedLog.BlockedFile);
+                    if (File.Exists(blocked))
+                    {
+                        files.Add(LearnedLog.BlockedFile);
+                        foreach (var area in LearnedLayer.LoadBlocked(blocked, layer.Name, nowUtc ?? DateTime.UtcNow, learnedMaxAgeDays, warnings))
+                        {
+                            if (seen.ContainsKey(area.Id))
+                                continue;
+                            seen[area.Id] = blocked;
+                            avoid.Add(area);
+                        }
+                    }
                 }
 
                 var atlasDir = Path.Combine(layer.Dir, "atlas");

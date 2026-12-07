@@ -224,6 +224,9 @@ internal sealed class MeshWalkResult
 
     public double? Speed { get; set; }
 
+    /// <summary>Problems that didn't stop the walk (the learned log could not be written).</summary>
+    public List<string> Warnings { get; } = new();
+
     public bool Succeeded => this.Outcome is null or "teleported" && !this.Cancelled && this.BridgeExit == null && this.Refusal == null;
 }
 
@@ -247,6 +250,8 @@ internal sealed class MeshWalker
     private readonly IWorldQuery _world;
     private readonly IGameCommands _commands;
     private readonly WorldObstacles _obstacles;
+    private readonly ILearnedLog _learned;
+    private readonly List<string> _warnings = new();
     private readonly List<Blocked> _blocked = new();
     private readonly List<AvoidCircle> _npcSoft = new();
     private readonly List<long> _monsterBlocks = new();
@@ -265,7 +270,8 @@ internal sealed class MeshWalker
     private JsonObject _refusal;
 
     public MeshWalker(NavData data, IPathPlanner planner, IPoseSource poses, KeySteerer steerer, IWalkClock clock,
-        MeshWalkOptions options, Func<bool> cancelled = null, IWorldQuery world = null, IGameCommands commands = null)
+        MeshWalkOptions options, Func<bool> cancelled = null, IWorldQuery world = null, IGameCommands commands = null,
+        ILearnedLog learned = null)
     {
         this._data = data;
         this._planner = planner;
@@ -276,6 +282,7 @@ internal sealed class MeshWalker
         this._cancelled = cancelled ?? (() => false);
         this._world = world;
         this._commands = commands;
+        this._learned = learned;
         if (world != null)
             this._obstacles = new WorldObstacles(world, data, options.Obstacles);
     }
@@ -318,6 +325,7 @@ internal sealed class MeshWalker
     private const double DoorBearing = 60;
     private const double BlockerMeters = 3;
     private const double BlockerBearing = 90;
+    private const double NearMeters = 3;
     private const double PortalStuckMeters = 3;
     private const double PortalMeters = 5;
     private const long MonsterBlockWindowMs = 30000;
@@ -471,6 +479,7 @@ internal sealed class MeshWalker
         }
 
         result.End = this._pose;
+        result.Warnings.AddRange(this._warnings);
         result.Ms = this._clock.Now - began;
         result.Speed = this._steerer.Speed;
         return result;
@@ -557,6 +566,8 @@ internal sealed class MeshWalker
         // the character's: the Halls drop is 6 m above the corridor with the NPC in it.
         foreach (var c in this._worldSoft.Concat(this._npcSoft))
             Add(c.X, c.Y, this._softZ.TryGetValue(c, out var cz) ? cz : this._pose?.Z ?? from.Z, Math.Min(c.Radius, this._options.IndoorCreatureRadius), c.Label);
+        foreach (var a in this._data.StaticAvoids.Where(a => a.Indoor && a.Cell.Value.Landblock == lb))
+            Add(a.Center.X, a.Center.Y, a.Cell.Value.Z, a.Radius, a.Id);
         foreach (var p in this._worldPortals)
         {
             if (lastLeg && this._options.IntoPortal && p.At.FlatDistanceTo(goal) <= PortalMeters)
@@ -1031,7 +1042,7 @@ internal sealed class MeshWalker
         _ => "blocked",
     };
 
-    private void Mark(MeshLegReport leg, AvoidKind kind, string why, long expires, string label)
+    private (WorldPoint Spot, double Radius) Mark(MeshLegReport leg, AvoidKind kind, string why, long expires, string label)
     {
         var o = this._options;
         // Indoors: a small mark just ahead (corridors are a few meters wide), Plan-IndoorPathing 5.7.
@@ -1043,6 +1054,33 @@ internal sealed class MeshWalker
         while (this._blocked.Count > o.MaxBlocked)
             this._blocked.RemoveAt(0);
         leg.Blocked.Add(new StuckSpot(spot, radius, KindName(kind), why));
+        return (spot, radius);
+    }
+
+    /// <summary>A world point as a cell position: in the character's indoor cell when indoors, else the outdoor cell.</summary>
+    private CellPos CellAt(WorldPoint p)
+    {
+        if (!this.Indoors)
+            return (p with { Z = this._pose.Z }).ToOutdoorCell();
+        var lb = this._pose.Landcell >> 16;
+        return new CellPos(this._pose.Landcell, p.X - (lb >> 8) * WorldPoint.LandblockMeters, p.Y - (lb & 0xFF) * WorldPoint.LandblockMeters, this._pose.Z);
+    }
+
+    /// <summary>Hands a record to the learned log; a failure there is a warning, never the walk's end.</summary>
+    private void Learn(Action<ILearnedLog> write)
+    {
+        if (this._learned == null)
+            return;
+        try
+        {
+            write(this._learned);
+        }
+        catch (Exception e)
+        {
+            var text = "learned log not written: " + e.Message;
+            if (!this._warnings.Contains(text))
+                this._warnings.Add(text);
+        }
     }
 
     /// <summary>
@@ -1089,6 +1127,7 @@ internal sealed class MeshWalker
             st.DoorTries++;
             leg.DoorsUsed++;
             this._commands.Exec("/ub usel Door");
+            this.Learn(l => l.Door(new LearnedDoor(this.CellAt(door.At), door.Name, "used")));
             this._clock.Sleep(o.DoorWaitMs);
             if (!this.Read())
                 return new StuckResult(StuckAction.End, FollowEnd.Bridge);
@@ -1125,7 +1164,19 @@ internal sealed class MeshWalker
             }
         }
 
-        this.Mark(leg, kind, why, expires, label);
+        var (spot, radius) = this.Mark(leg, kind, why, expires, label);
+        if (kind != AvoidKind.Monster)
+        {
+            // Monsters move: their spots are never written (Plan-MeshWalking 6.3).
+            var near = objects.Where(w => !string.Equals(w.Class, "Player", StringComparison.OrdinalIgnoreCase)
+                    && (w.At.FlatDistanceTo(spot) <= NearMeters || w.At.FlatDistanceTo(at) <= NearMeters))
+                .OrderBy(w => w.At.FlatDistanceTo(spot)).Select(w => w.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList();
+            var learnedKind = door != null ? "door" : KindName(kind);
+            this.Learn(l => l.Blocked(new LearnedSpot(this.CellAt(spot), radius, heading, near, learnedKind)));
+            if (door != null)
+                this.Learn(l => l.Door(new LearnedDoor(this.CellAt(door.At), door.Name, "notOpened")));
+        }
+
         st.Tries++;
         st.Anchor = distance;
 

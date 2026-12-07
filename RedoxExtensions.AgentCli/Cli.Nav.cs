@@ -197,6 +197,7 @@ public partial class Cli
         json["overlay"] = new JsonObject
         {
             ["avoid"] = data.StaticAvoids.Count(a => a.Center.FlatDistanceTo(point) <= a.Radius + 100),
+            ["avoidByLayer"] = ByLayer(data.StaticAvoids.Where(a => a.Center.FlatDistanceTo(point) <= a.Radius + 100).Select(a => a.Layer)),
             ["links"] = data.ManualLinks.Count,
             ["layers"] = new JsonArray(data.Overlay.Layers.Select(l => (JsonNode)new JsonObject
             {

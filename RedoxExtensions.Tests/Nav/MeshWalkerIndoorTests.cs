@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 using NUnit.Framework;
@@ -162,6 +163,52 @@ public class MeshWalkerIndoorTests
         var keepOuts = planner.Plans[^1].Options.KeepOuts;
         Assert.That(keepOuts.Select(k => k.Reason), Is.EquivalentTo(new[] { "Cobble" }), "the one on the goal is left out");
         Assert.That(keepOuts[0].Radius, Is.EqualTo(0.6), "about a body indoors, not the outdoor 1.2 m");
+    }
+
+    [Test]
+    public void AnIndoorLearnedSpotIsAKeepOutInItsLandblock()
+    {
+        using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 180, 192));
+        var dir = Path.Combine(TestContext.CurrentContext.WorkDirectory, "learned-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var spot = new LearnedSpot(new CellPos(Room, 97, 80, 0), 1.0, 0, Array.Empty<string>(), "blocked");
+            var other = new LearnedSpot(new CellPos(0x01010100, 10, 10, 0), 1.0, 0, Array.Empty<string>(), "blocked");
+            File.WriteAllLines(Path.Combine(dir, LearnedLog.BlockedFile), new[] { spot, spot, other, other }
+                .Select(s => LearnedLog.BlockedLine(s, DateTime.UtcNow, null)));
+            using var data = world.Open(layers: new[] { new OverlayLayer("learned", dir) });
+            var planner = new UPlanner();
+            IndoorPlanners.Register(planner);
+
+            Walker(data, InTheRoom()).PlanOnly(new[] { Goal });
+
+            var keep = planner.Plans.Single().Options.KeepOuts.Single();
+            Assert.That(keep.Reason, Does.StartWith("learned-00000100"));
+            Assert.That(keep.Center.X, Is.EqualTo(97).Within(1e-6));
+            Assert.That(keep.Radius, Is.EqualTo(1.0));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public void AStuckIndoorsIsWrittenInTheCharactersCell()
+    {
+        using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 180, 192));
+        using var data = world.Open();
+        IndoorPlanners.Register(new UPlanner());
+        var game = InTheRoom();
+        game.Walls.Add(new FakeGame.Wall(95, 78, 100, 78));
+        var log = new FakeLearnedLog();
+        var steerer = new KeySteerer(game, FakeGame.Forward, FakeGame.TurnLeft, FakeGame.TurnRight, () => game.Now);
+
+        new MeshWalker(data, data.CreatePlanner(), game, steerer, game, new MeshWalkOptions(), null, game, game, log).Run(new[] { Goal });
+
+        Assert.That(log.Spots, Is.Not.Empty);
+        Assert.That(log.Spots.All(s => s.At.Landcell == Room && s.Radius == 1.0), Is.True);
     }
 
     [Test]

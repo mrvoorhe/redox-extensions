@@ -170,13 +170,15 @@ public partial class Cli
             var steerer = new KeySteerer(new BridgeKeys(client), forward, turnLeft, turnRight, clock);
             var walker = new MeshWalker(data, data.CreatePlanner(), new BridgePoses(this, client), steerer, new RealWalkClock(clock),
                 options, () => this._moveCancelled,
-                new BridgeWorld(client), new BridgeCommands(client));
+                new BridgeWorld(client), new BridgeCommands(client), planOnly ? null : LearnedLogFor(location, data.SetId));
             var goals = points.Select(p => WorldPoint.FromNav(p.Ew, p.Ns)).ToList();
             var result = planOnly ? walker.PlanOnly(goals) : walker.Run(goals);
             if (result.Start == null)
                 return result.BridgeExit ?? ExitFailed;
 
             this.WriteJson(MeshResultJson(result, data, location, points));
+            foreach (var warning in result.Warnings)
+                this._err.WriteLine(warning);
             if (result.Refusal != null)
                 return this.Report(result.Refusal);
             if (result.BridgeExit != null)
@@ -188,6 +190,13 @@ public partial class Cli
                     : ExitFailed;
             return result.Succeeded ? ExitOk : ExitFailed;
         }
+    }
+
+    /// <summary>The learned layer's log, or null with --no-learned, useLearned false, or no mono root.</summary>
+    internal static LearnedLog LearnedLogFor(NavDataLocation location, string setId = null)
+    {
+        var layer = location.Layers.FirstOrDefault(l => l.Name == "learned");
+        return string.IsNullOrEmpty(layer?.Dir) ? null : new LearnedLog(layer.Dir, location.NavDataId ?? (string.IsNullOrEmpty(setId) ? null : setId));
     }
 
     private void ReportMeshOutcome(MeshWalkResult result, int pointCount)
@@ -232,6 +241,8 @@ public partial class Cli
             json["portalFellBack"] = true;
         if (result.Legs.Select(l => l.Hint).FirstOrDefault(h => h != null) is { } hint)
             json["hint"] = hint;
+        if (result.Warnings.Count > 0)
+            json["warnings"] = new JsonArray(result.Warnings.Select(w => (JsonNode)JsonValue.Create(w)).ToArray());
         json["mesh"] = new JsonObject
         {
             ["navdata"] = new JsonObject
