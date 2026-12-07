@@ -82,6 +82,7 @@ public sealed class PathResult
     public IReadOnlyList<uint> Cells { get; init; } = Array.Empty<uint>();
     public long ElapsedMs { get; init; }
     public IReadOnlyList<string> ManualLinks { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> AvoidAreasCrossed { get; init; } = Array.Empty<string>();
 
     public bool HasPath => Corners.Count >= 2 && Status is PathStatus.Ok or PathStatus.Partial;
 }

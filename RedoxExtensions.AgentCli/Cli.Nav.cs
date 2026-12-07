@@ -206,8 +206,38 @@ public partial class Cli
             }).ToArray()),
             ["warnings"] = new JsonArray(data.Warnings.Select(w => (JsonNode)JsonValue.Create(w)!).ToArray()),
         };
+        var atlas = data.Atlas;
+        var town = atlas.TownNet;
+        json["atlas"] = new JsonObject
+        {
+            ["portals"] = ByLayer(atlas.Portals.Select(p => p.Layer)),
+            ["locations"] = ByLayer(atlas.Locations.Select(l => l.Layer)),
+            ["recalls"] = ByLayer(atlas.Recalls.Select(r => r.Layer)),
+            ["townnet"] = new JsonObject
+            {
+                ["arrivals"] = ByLayer(town.Arrivals.Select(t => t.Layer)),
+                ["entries"] = ByLayer(town.Entries.Select(t => t.Layer)),
+                ["exits"] = ByLayer(town.Exits.Select(t => t.Layer)),
+                ["walks"] = ByLayer(town.Walks.Select(t => t.Layer)),
+                ["staleWalks"] = new JsonArray(town.StaleWalks.Select(w => (JsonNode)new JsonObject
+                {
+                    ["of"] = w.Of, ["key"] = w.Key, ["name"] = w.Name, ["dropped"] = w.Dropped, ["reason"] = w.Reason,
+                    ["layer"] = w.Layer, ["op"] = w.OpId,
+                }).ToArray()),
+            },
+            ["teleports"] = ByLayer(atlas.Teleports.Select(t => t.Layer)),
+        };
         this.WriteJson(json);
         return kind is TileKind.Missing or TileKind.NotFetched ? ExitFailed : ExitOk;
+    }
+
+    private static JsonObject ByLayer(IEnumerable<string> layers)
+    {
+        var counts = layers.GroupBy(l => l).ToList();
+        var o = new JsonObject { ["total"] = counts.Sum(g => g.Count()) };
+        foreach (var g in counts)
+            o[g.Key] = g.Count();
+        return o;
     }
 
     private int NavPath(Arguments parsed, List<string> rest)
@@ -287,6 +317,7 @@ public partial class Cli
             ["fellBack"] = result.FellBack,
             ["gaps"] = result.Gaps,
             ["manualLinks"] = new JsonArray(result.ManualLinks.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
+            ["avoidAreasCrossed"] = new JsonArray(result.AvoidAreasCrossed.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
             ["detourGuardTripped"] = result.DetourGuardTripped,
             ["openMs"] = openMs,
             ["planMs"] = result.ElapsedMs,

@@ -193,6 +193,29 @@ public class OverlayTests
     }
 
     [Test]
+    public void APolygonEntryIsLoadedInWorldUnitsAndPlannedAsAPolygon()
+    {
+        Write("ilt", "geometry/avoid.json", Avoid(
+            "{\"id\":\"p-arm\",\"kind\":\"server-object\",\"shape\":\"polygon\",\"lb\":\"0000\",\"points\":[[60,20],[60,110],[160,110],[160,100],[70,100],[70,20]],\"use\":\"filter\"}",
+            "{\"id\":\"p-far\",\"kind\":\"server-object\",\"shape\":\"polygon\",\"lb\":\"0101\",\"points\":[[1,2],[5,2],[5,6]],\"use\":\"steer\"}",
+            "{\"id\":\"p-bad\",\"kind\":\"server-object\",\"shape\":\"polygon\",\"lb\":\"0000\",\"points\":[[1,1],[2,2]]}"));
+        using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 200, 120));
+        using var data = world.Open(layers: Layers("ilt"));
+
+        var far = data.StaticAvoids.Single(a => a.Id == "p-far");
+        Assert.That(far.Polygon![0], Is.EqualTo((193.0, 194.0)));
+        Assert.That(far.Hard, Is.False);
+        Assert.That(data.StaticAvoids.Single(a => a.Id == "p-arm").Hard, Is.True);
+        Assert.That(data.Warnings, Has.Some.Contains("p-bad skipped"));
+
+        var result = data.CreatePlanner().FindPath(new WorldPoint(20, 40, 0), new WorldPoint(180, 40, 0), new PathOptions { Mode = PathMode.Direct });
+        Assert.That(result.Status, Is.EqualTo(PathStatus.Ok), result.Note);
+        Assert.That(result.AvoidAreasCrossed, Is.Empty);
+        Assert.That(result.Length2D, Is.InRange(160.5, 200.0));
+        Assert.That(result.Corners.Any(c => c.At.X is > 55 and < 75 && c.At.Y < 20), Is.True, "round the arm's end");
+    }
+
+    [Test]
     public void ManualLinkAcrossAGapGivesManualLinkCornersAndDirectionIsHonoured()
     {
         Write("common", "geometry/links.json", Links(

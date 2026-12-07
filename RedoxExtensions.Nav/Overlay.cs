@@ -10,6 +10,24 @@ namespace RedoxExtensions.Nav;
 public sealed record MapPortal(WorldPoint At, CellPos? Cell, string Name, WorldPoint? Destination,
                                int MinLevel, int MaxLevel, string Layer, string? OpId);
 
+public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellPos? Cell, string Layer, string? OpId);
+
+public sealed record MapRecall(int Spell, string Name, WorldPoint? At, CellPos? Cell, string Layer, string? OpId, JsonObject Record);
+
+public sealed record MapTeleport(string Kind, string Name, WorldPoint? To, CellPos? ToCell, bool PerCharacter, string Layer,
+                                 string? OpId, JsonObject Record);
+
+public sealed record TownNetItem(string Section, string Key, string Name, CellPos? Cell, string Layer, string? OpId, JsonObject Record);
+
+public sealed record StaleWalk(string Of, string Key, string Name, int Dropped, string Reason, string Layer, string? OpId);
+
+public sealed record TownNetwork(IReadOnlyList<TownNetItem> Arrivals, IReadOnlyList<TownNetItem> Entries, IReadOnlyList<TownNetItem> Exits,
+                                 IReadOnlyList<TownNetItem> Walks, IReadOnlyList<TownNetItem> Npcs, IReadOnlyList<StaleWalk> StaleWalks)
+{
+    public static TownNetwork Empty { get; } = new(Array.Empty<TownNetItem>(), Array.Empty<TownNetItem>(), Array.Empty<TownNetItem>(),
+        Array.Empty<TownNetItem>(), Array.Empty<TownNetItem>(), Array.Empty<StaleWalk>());
+}
+
 public sealed record AvoidArea(string Id, string Kind, WorldPoint Center, double Radius,
                                IReadOnlyList<(double X, double Y)>? Polygon, (double Min, double Max)? ZRange,
                                bool Hard, IReadOnlyList<string> Names, string Layer);
@@ -166,10 +184,26 @@ public sealed class NavOverlay
                         }
 
                         var ops = new List<JsonObject>();
-                        if (root["ops"] is JsonArray arr)
+                        if (root["ops"] is JsonArray arr && kind != "townnet")
+                        {
                             ops.AddRange(arr.OfType<JsonObject>());
-                        else if (kind != "townnet")
-                            warnings.Add($"{path}: no ops list");
+                        }
+                        else if (root["ops"] is JsonObject sections && kind == "townnet")
+                        {
+                            foreach (var (section, list) in sections)
+                            {
+                                foreach (var op in (list as JsonArray)?.OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
+                                {
+                                    var tagged = (JsonObject)op.DeepClone();
+                                    tagged["_section"] = section;
+                                    ops.Add(tagged);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            warnings.Add($"{path}: no ops {(kind == "townnet" ? "object" : "list")}");
+                        }
                         atlas.Add(new AtlasOpFile(layer.Name, kind, path, ops));
                         files.Add(Path.GetRelativePath(layer.Dir, path).Replace('\\', '/'));
                         counts[4] += ops.Count;
@@ -264,8 +298,8 @@ public sealed class NavOverlay
             poly = new List<(double X, double Y)>();
             foreach (var p in e["points"]!.AsArray())
                 poly.Add((ox + Num(p![0])!.Value, oy + Num(p[1])!.Value));
-            if (poly.Count < 3)
-                throw new FormatException("polygon needs 3 points");
+            if (poly.Count is < 3 or > 32)
+                throw new FormatException("polygon needs 3 to 32 points");
             var cx = poly.Average(p => p.X);
             var cy = poly.Average(p => p.Y);
             center = new WorldPoint(cx, cy, double.NaN);
@@ -365,49 +399,124 @@ public sealed class NavOverlay
 
 public sealed class NavAtlas
 {
-    internal Atlas? Raw { get; }
+    private static readonly string[] TownNetSections = { "arrivals", "entries", "exits", "walks" };
 
     public IReadOnlyList<MapPortal> Portals { get; }
 
+    public IReadOnlyList<MapLocation> Locations { get; }
+
+    public IReadOnlyList<MapRecall> Recalls { get; }
+
+    public TownNetwork TownNet { get; }
+
+    public IReadOnlyList<MapTeleport> Teleports { get; }
+
+    public IReadOnlyList<StaleWalk> StaleWalks => TownNet.StaleWalks;
+
     public IReadOnlyList<string> Warnings { get; }
 
-    private NavAtlas(Atlas? raw, IReadOnlyList<MapPortal> portals, IReadOnlyList<string> warnings)
+    private NavAtlas(IReadOnlyList<MapPortal> portals, IReadOnlyList<MapLocation> locations, IReadOnlyList<MapRecall> recalls,
+                     TownNetwork townNet, IReadOnlyList<MapTeleport> teleports, IReadOnlyList<string> warnings)
     {
-        Raw = raw;
         Portals = portals;
+        Locations = locations;
+        Recalls = recalls;
+        TownNet = townNet;
+        Teleports = teleports;
         Warnings = warnings;
     }
 
-    public static NavAtlas Empty { get; } = new(null, Array.Empty<MapPortal>(), Array.Empty<string>());
+    public static NavAtlas Empty { get; } = new(Array.Empty<MapPortal>(), Array.Empty<MapLocation>(), Array.Empty<MapRecall>(),
+        TownNetwork.Empty, Array.Empty<MapTeleport>(), Array.Empty<string>());
 
     public static NavAtlas Load(NavDataLocation loc, NavOverlay overlay)
     {
-        var path = loc.Dir == null ? null : Path.Combine(loc.Dir, "locations.json");
-        Atlas? atlas = path != null && File.Exists(path) ? Atlas.Load(path) : null;
         var warnings = new List<string>();
-        var ops = overlay.AtlasFiles.Where(f => f.Kind is "locations" or "portals").ToList();
-        if (atlas == null && ops.Count == 0)
+        var locPath = loc.Dir == null ? null : Path.Combine(loc.Dir, "locations.json");
+        var text = locPath != null && File.Exists(locPath) ? File.ReadAllText(locPath) : null;
+        var atlas = text != null ? Atlas.Parse(text, locPath!) : null;
+        var townPath = loc.Dir == null ? null : Path.Combine(loc.Dir, "townnet.json");
+        var townBase = townPath != null && File.Exists(townPath) ? ReadObject(townPath, warnings) : null;
+        var files = overlay.AtlasFiles;
+        if (atlas == null && townBase == null && files.Count == 0)
             return Empty;
 
-        var portals = ops.Count == 0 && atlas != null
-            ? BasePortals(atlas)
-            : AtlasMerge.Merge(atlas, ops, warnings);
-        return new NavAtlas(atlas, portals, warnings);
-    }
-
-    private static List<MapPortal> BasePortals(Atlas atlas)
-    {
-        var portals = new List<MapPortal>();
-        foreach (var l in atlas.Locations)
+        List<MapPortal> portals;
+        List<MapLocation> locations;
+        var locOps = files.Where(f => f.Kind is "locations" or "portals").ToList();
+        if (locOps.Count == 0 && atlas != null)
         {
-            if (!l.OnMap || !l.Type.Equals("Portal", StringComparison.Ordinal))
-                continue;
-            WorldPoint? destination = l.HasDest && l.DestOnMap ? WorldPoint.FromNav(l.DestEw, l.DestNs) : null;
-            portals.Add(new MapPortal(WorldPoint.FromNav(l.Ew, l.Ns), null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null));
+            (portals, locations) = BaseLocations(atlas);
+        }
+        else
+        {
+            var recs = AtlasMerge.MergeLocations(atlas, locOps, warnings);
+            portals = AtlasMerge.ToPortals(recs);
+            locations = AtlasMerge.ToLocations(recs);
         }
 
-        return portals;
+        var recallRecs = text != null ? BaseRecalls(text) : new List<JsonObject>();
+        AtlasMerge.ApplyLayers(recallRecs, files.Where(f => f.Kind == "recalls").ToList(), AtlasMerge.Recalls, warnings);
+        var recalls = recallRecs.Select(r => new MapRecall((int)(NavOverlay.Num(r["spell"]) ?? 0), NavOverlay.Str(r["name"]) ?? "",
+            AtlasMerge.WorldOf(r), AtlasMerge.CellOf(r), AtlasMerge.LayerOf(r), NavOverlay.Str(r["_op"]), r)).ToList();
+
+        var townNet = AtlasMerge.MergeTownNet(townBase, files.Where(f => f.Kind == "townnet").ToList(), warnings);
+
+        var teleportRecs = new List<JsonObject>();
+        AtlasMerge.ApplyLayers(teleportRecs, files.Where(f => f.Kind == "teleports").ToList(), AtlasMerge.Teleports, warnings);
+        var teleports = teleportRecs.Select(r =>
+        {
+            var to = r["to"] as JsonObject;
+            return new MapTeleport(NavOverlay.Str(r["kind"]) ?? "", AtlasMerge.Teleports.Name(r) ?? "",
+                to == null ? null : AtlasMerge.WorldOf(to), to == null ? null : AtlasMerge.CellOf(to),
+                r["perCharacter"]?.GetValueKind() == JsonValueKind.True, AtlasMerge.LayerOf(r), NavOverlay.Str(r["_op"]), r);
+        }).ToList();
+
+        return new NavAtlas(portals, locations, recalls, townNet, teleports, warnings);
     }
+
+    private static JsonObject? ReadObject(string path, List<string> warnings)
+    {
+        try
+        {
+            return JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"{path}: unreadable: {e.Message}");
+            return null;
+        }
+    }
+
+    private static List<JsonObject> BaseRecalls(string text)
+    {
+        var list = new List<JsonObject>();
+        using var doc = JsonDocument.Parse(text);
+        if (doc.RootElement.TryGetProperty("recalls", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            foreach (var e in arr.EnumerateArray())
+                if (e.ValueKind == JsonValueKind.Object && JsonNode.Parse(e.GetRawText()) is JsonObject o)
+                    list.Add(o);
+        return list;
+    }
+
+    private static (List<MapPortal>, List<MapLocation>) BaseLocations(Atlas atlas)
+    {
+        var portals = new List<MapPortal>();
+        var locations = new List<MapLocation>(atlas.Locations.Count);
+        foreach (var l in atlas.Locations)
+        {
+            WorldPoint? at = l.OnMap ? WorldPoint.FromNav(l.Ew, l.Ns) : null;
+            locations.Add(new MapLocation(l.Name, l.Type, at, null, "base", null));
+            if (at == null || !l.Type.Equals("Portal", StringComparison.Ordinal))
+                continue;
+            WorldPoint? destination = l.HasDest && l.DestOnMap ? WorldPoint.FromNav(l.DestEw, l.DestNs) : null;
+            portals.Add(new MapPortal(at.Value, null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null));
+        }
+
+        return (portals, locations);
+    }
+
+    internal static IEnumerable<string> Sections => TownNetSections;
 }
 
 internal static class AtlasMerge
@@ -415,7 +524,74 @@ internal static class AtlasMerge
     private static readonly string[] Confidence = { "observed", "manual", "nav", "wiki", "retail" };
     private static readonly string[] Low = { "wiki", "retail" };
 
-    public static List<MapPortal> Merge(Atlas? atlas, IReadOnlyList<AtlasOpFile> files, List<string> warnings)
+    internal delegate bool PosOf(JsonObject rec, out double x, out double y);
+
+    internal sealed record Kind(string Label, Func<JsonObject, string?> Name, Func<JsonObject, string?> Type, PosOf Pos,
+                                Func<JsonObject, JsonObject, bool>? Same = null, bool OnMap = false);
+
+    internal static readonly Kind Locations = new("locations", r => NavOverlay.Str(r["name"]), r => NavOverlay.Str(r["type"]), TryWorld, OnMap: true);
+
+    internal static readonly Kind Recalls = new("recalls", r => NavOverlay.Str(r["name"]), r => NavOverlay.Str(r["type"]), TryWorld);
+
+    internal static readonly Kind Teleports = new("teleports", TeleportName, r => NavOverlay.Str(r["kind"]),
+        (JsonObject r, out double x, out double y) =>
+        {
+            x = y = 0;
+            return r["to"] is JsonObject to && TryWorld(to, out x, out y);
+        });
+
+    private static Kind TownNet(string section) => section switch
+    {
+        "arrivals" => new("townnet.arrivals", r => NavOverlay.Str(r["id"]), _ => null, TryWorld),
+        "walks" => new("townnet.walks", r => NavOverlay.Str(r["exit"]), _ => null, NoPos,
+            (a, b) => Eq(a["from"], b["from"]) && Eq(a["to"], b["to"])),
+        _ => new("townnet." + section, r => NavOverlay.Str(r["name"]), _ => null, TryWorld,
+            (a, b) => NavOverlay.Str(a["guid"]) is { Length: > 0 } && Eq(a["guid"], b["guid"])),
+    };
+
+    private static bool Moved(JsonObject before, JsonObject after)
+    {
+        const double meters = 0.5;
+        if (!Eq(before["cell"], after["cell"]))
+            return true;
+        var a = CellOf(before);
+        var b = CellOf(after);
+        if (a != null && b != null)
+            return Math.Sqrt((a.Value.X - b.Value.X) * (a.Value.X - b.Value.X) + (a.Value.Y - b.Value.Y) * (a.Value.Y - b.Value.Y)) > meters;
+        return TryWorld(before, out var ax, out var ay) != TryWorld(after, out var bx, out var by)
+               || Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) > meters;
+    }
+
+    private static bool NoPos(JsonObject r, out double x, out double y)
+    {
+        x = y = 0;
+        return false;
+    }
+
+    private static bool Eq(JsonNode? a, JsonNode? b) =>
+        string.Equals(NavOverlay.Str(a) ?? "", NavOverlay.Str(b) ?? "", StringComparison.OrdinalIgnoreCase);
+
+    private static string? TeleportName(JsonObject r)
+    {
+        if (NavOverlay.Str(r["name"]) is { Length: > 0 } name)
+            return name;
+        if (r["trigger"] is JsonObject t)
+            foreach (var k in new[] { "item", "command", "npc", "name" })
+                if (NavOverlay.Str(t[k]) is { Length: > 0 } v)
+                    return v;
+        return NavOverlay.Str(r["trigger"]) ?? NavOverlay.Str(r["kind"]);
+    }
+
+    internal static string LayerOf(JsonObject r) => NavOverlay.Str(r["_layer"]) ?? "base";
+
+    internal static WorldPoint? WorldOf(JsonObject r)
+    {
+        if (!TryWorld(r, out var x, out var y))
+            return null;
+        return new WorldPoint(x, y, CellOf(r)?.Z ?? double.NaN);
+    }
+
+    public static List<JsonObject> MergeLocations(Atlas? atlas, IReadOnlyList<AtlasOpFile> files, List<string> warnings)
     {
         var recs = new List<JsonObject>();
         if (atlas != null)
@@ -433,77 +609,156 @@ internal static class AtlasMerge
             }
         }
 
-        foreach (var layer in files.Select(f => f.Layer).Distinct())
-        {
-            var ops = files.Where(f => f.Layer == layer)
-                .SelectMany(f => f.Ops.Select(o => f.Kind == "portals" ? FromPortalOp(o) : o)).ToList();
-            foreach (var kind in new[] { "remove", "override", "add" })
-            {
-                foreach (var op in ops.Where(o => OpName(o) == kind && o["disabled"]?.GetValueKind() != JsonValueKind.True))
-                {
-                    var id = NavOverlay.Str(op["id"]);
-                    if (kind == "add")
-                    {
-                        Add(recs, op, layer, warnings);
-                        continue;
-                    }
+        var converted = files.Select(f => f.Kind == "portals" ? f with { Ops = f.Ops.Select(FromPortalOp).ToList() } : f).ToList();
+        ApplyLayers(recs, converted, Locations, warnings);
+        return recs;
+    }
 
-                    var match = op["match"] as JsonObject;
-                    if (match == null)
-                    {
-                        warnings.Add($"overlay-bad-op: {id} has no match");
-                        continue;
-                    }
-
-                    var hits = recs.Where(r => Matches(r, match)).ToList();
-                    if (hits.Count == 0)
-                    {
-                        warnings.Add($"overlay-unmatched: {id}");
-                        continue;
-                    }
-
-                    if (hits.Count > 1 && match["all"]?.GetValueKind() != JsonValueKind.True)
-                    {
-                        warnings.Add($"overlay-multiple-match: {id} ({hits.Count})");
-                        continue;
-                    }
-
-                    foreach (var r in hits)
-                    {
-                        if (kind == "remove")
-                        {
-                            recs.Remove(r);
-                            continue;
-                        }
-
-                        if (op["set"] is JsonObject set)
-                            foreach (var (k, v) in set)
-                                r[k] = v?.DeepClone();
-                        r["_layer"] = layer;
-                        r["_op"] = id;
-                        r["_onmap"] = true;
-                    }
-                }
-            }
-        }
-
+    public static List<MapPortal> ToPortals(List<JsonObject> recs)
+    {
         var portals = new List<MapPortal>();
         foreach (var r in recs)
         {
-            if (!string.Equals(NavOverlay.Str(r["type"]), "Portal", StringComparison.Ordinal))
-                continue;
-            if (r["_onmap"] is JsonValue ov && ov.TryGetValue<bool>(out var onMap) && !onMap)
+            if (!string.Equals(NavOverlay.Str(r["type"]), "Portal", StringComparison.Ordinal) || !OnMap(r))
                 continue;
             if (!TryWorld(r, out var wx, out var wy))
                 continue;
             var cell = CellOf(r);
             var dest = r["dest"] is JsonObject d && TryWorld(d, out var dx, out var dy) ? new WorldPoint(dx, dy) : (WorldPoint?)null;
             portals.Add(new MapPortal(new WorldPoint(wx, wy, cell?.Z ?? double.NaN), cell, NavOverlay.Str(r["name"]) ?? "", dest,
-                (int)(NavOverlay.Num(r["minLevel"]) ?? 0), (int)(NavOverlay.Num(r["maxLevel"]) ?? 0),
-                NavOverlay.Str(r["_layer"]) ?? "base", NavOverlay.Str(r["_op"])));
+                (int)(NavOverlay.Num(r["minLevel"]) ?? 0), (int)(NavOverlay.Num(r["maxLevel"]) ?? 0), LayerOf(r), NavOverlay.Str(r["_op"])));
         }
 
         return portals;
+    }
+
+    public static List<MapLocation> ToLocations(List<JsonObject> recs) =>
+        recs.Select(r => new MapLocation(NavOverlay.Str(r["name"]) ?? "", NavOverlay.Str(r["type"]) ?? "",
+            OnMap(r) ? WorldOf(r) : null, CellOf(r), LayerOf(r), NavOverlay.Str(r["_op"]))).ToList();
+
+    private static bool OnMap(JsonObject r) => r["_onmap"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on;
+
+    public static TownNetwork MergeTownNet(JsonObject? baseFile, IReadOnlyList<AtlasOpFile> files, List<string> warnings)
+    {
+        if (baseFile == null && files.Count == 0)
+            return TownNetwork.Empty;
+        var sections = new Dictionary<string, List<JsonObject>>();
+        foreach (var name in NavAtlas.Sections.Append("npcs"))
+            sections[name] = (baseFile?[name] as JsonArray)?.OfType<JsonObject>().Select(o => (JsonObject)o.DeepClone()).ToList()
+                             ?? new List<JsonObject>();
+        var stale = new List<StaleWalk>();
+        foreach (var layer in files.Select(f => f.Layer).Distinct())
+        {
+            foreach (var section in NavAtlas.Sections)
+            {
+                var ops = files.Where(f => f.Layer == layer).SelectMany(f => f.Ops)
+                    .Where(o => NavOverlay.Str(o["_section"]) == section).ToList();
+                if (ops.Count == 0)
+                    continue;
+                var walkKey = section == "exits" ? "to" : section == "arrivals" ? "from" : null;
+                Apply(sections[section], layer, ops, TownNet(section), warnings, (op, rec, before) =>
+                {
+                    if (walkKey == null)
+                        return;
+                    var removed = before == null;
+                    if (!removed && !Moved(before!, rec))
+                        return;
+                    var key = section == "exits" ? rec["guid"] : rec["id"];
+                    var dropped = sections["walks"].RemoveAll(w => Eq(w[walkKey], key));
+                    if (dropped > 0)
+                        stale.Add(new StaleWalk(section == "exits" ? "exit" : "arrival", NavOverlay.Str(key) ?? "",
+                            NavOverlay.Str(rec["name"]) ?? NavOverlay.Str(rec["id"]) ?? "", dropped, removed ? "removed" : "moved",
+                            layer, NavOverlay.Str(op["id"])));
+                });
+            }
+        }
+
+        foreach (var f in files)
+            foreach (var op in f.Ops.Where(o => !NavAtlas.Sections.Contains(NavOverlay.Str(o["_section"]))))
+                warnings.Add($"overlay-bad-op: {NavOverlay.Str(op["id"])} in townnet section {NavOverlay.Str(op["_section"])} ({f.Layer})");
+
+        TownNetItem Item(string section, JsonObject r) => new(section,
+            section switch
+            {
+                "arrivals" => NavOverlay.Str(r["id"]) ?? "",
+                "walks" => $"{NavOverlay.Str(r["from"])}>{NavOverlay.Str(r["to"])}",
+                _ => NavOverlay.Str(r["guid"]) ?? "",
+            },
+            TownNet(section).Name(r) ?? "", section == "walks" ? null : CellOf(r), LayerOf(r), NavOverlay.Str(r["_op"]), r);
+        List<TownNetItem> Items(string section) => sections[section].Select(r => Item(section, r)).ToList();
+        return new TownNetwork(Items("arrivals"), Items("entries"), Items("exits"), Items("walks"), Items("npcs"), stale);
+    }
+
+    public static void ApplyLayers(List<JsonObject> recs, IReadOnlyList<AtlasOpFile> files, Kind kind, List<string> warnings)
+    {
+        foreach (var layer in files.Select(f => f.Layer).Distinct())
+            Apply(recs, layer, files.Where(f => f.Layer == layer).SelectMany(f => f.Ops).ToList(), kind, warnings);
+    }
+
+    private static void Apply(List<JsonObject> recs, string layer, List<JsonObject> ops, Kind kind, List<string> warnings,
+                              Action<JsonObject, JsonObject, JsonObject?>? changed = null)
+    {
+        foreach (var name in new[] { "remove", "override", "add" })
+        {
+            foreach (var op in ops.Where(o => OpName(o) == name && o["disabled"]?.GetValueKind() != JsonValueKind.True))
+            {
+                var id = NavOverlay.Str(op["id"]);
+                if (name == "add")
+                {
+                    Add(recs, op, layer, kind, warnings);
+                    continue;
+                }
+
+                if (op["match"] is not JsonObject match || match.Count == 0)
+                {
+                    warnings.Add($"overlay-bad-op: {id} has no match ({kind.Label})");
+                    continue;
+                }
+
+                List<JsonObject> hits;
+                try
+                {
+                    hits = recs.Where(r => Matches(r, match, kind)).ToList();
+                }
+                catch (Exception e) when (e is ArgumentException or FormatException or RegexMatchTimeoutException)
+                {
+                    warnings.Add($"overlay-bad-op: {id}: {e.Message} ({kind.Label})");
+                    continue;
+                }
+
+                if (hits.Count == 0)
+                {
+                    warnings.Add($"overlay-unmatched: {id} ({kind.Label}, {layer})");
+                    continue;
+                }
+
+                if (hits.Count > 1 && match["all"]?.GetValueKind() != JsonValueKind.True)
+                {
+                    warnings.Add($"overlay-multiple-match: {id} ({hits.Count}) ({kind.Label})");
+                    continue;
+                }
+
+                foreach (var r in hits)
+                {
+                    if (name == "remove")
+                    {
+                        recs.Remove(r);
+                        changed?.Invoke(op, r, null);
+                        continue;
+                    }
+
+                    var before = changed != null ? (JsonObject)r.DeepClone() : null;
+                    if (op["set"] is JsonObject set)
+                        foreach (var (k, v) in set)
+                            r[k] = v?.DeepClone();
+                    r["_layer"] = layer;
+                    r["_op"] = id;
+                    if (kind.OnMap)
+                        r["_onmap"] = true;
+                    changed?.Invoke(op, r, before);
+                }
+            }
+        }
     }
 
     private static string? OpName(JsonObject o) => NavOverlay.Str(o["op"]);
@@ -533,7 +788,7 @@ internal static class AtlasMerge
         return n;
     }
 
-    private static CellPos? CellOf(JsonObject r)
+    internal static CellPos? CellOf(JsonObject r)
     {
         var cell = NavOverlay.Str(r["cell"]);
         if (string.IsNullOrEmpty(cell) || NavOverlay.Num(r["x"]) is not { } x || NavOverlay.Num(r["y"]) is not { } y
@@ -574,23 +829,26 @@ internal static class AtlasMerge
         return false;
     }
 
-    private static bool Matches(JsonObject rec, JsonObject m)
+    private static bool Matches(JsonObject rec, JsonObject m, Kind kind)
     {
         foreach (var (k, v) in m)
         {
             switch (k)
             {
                 case "guid":
-                    if (!string.Equals(NavOverlay.Str(rec["guid"]) ?? "", NavOverlay.Str(v) ?? "", StringComparison.OrdinalIgnoreCase))
+                    if (!Eq(rec["guid"], v))
                         return false;
                     break;
                 case "type":
+                    if (!string.Equals(kind.Type(rec) ?? "", NavOverlay.Str(v) ?? "", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    break;
                 case "name":
-                    if (!string.Equals(NavOverlay.Str(rec[k]) ?? "", NavOverlay.Str(v) ?? "", StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(kind.Name(rec) ?? "", NavOverlay.Str(v) ?? "", StringComparison.OrdinalIgnoreCase))
                         return false;
                     break;
                 case "name~":
-                    if (!Regex.IsMatch(NavOverlay.Str(rec["name"]) ?? "", NavOverlay.Str(v) ?? "", RegexOptions.IgnoreCase))
+                    if (!Regex.IsMatch(kind.Name(rec) ?? "", NavOverlay.Str(v) ?? "", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)))
                         return false;
                     break;
                 case "spell":
@@ -599,7 +857,7 @@ internal static class AtlasMerge
                         return false;
                     break;
                 case "near":
-                    if (v is not JsonObject near || !TryWorld(rec, out var rx, out var ry))
+                    if (v is not JsonObject near || !kind.Pos(rec, out var rx, out var ry))
                         return false;
                     var n = NavOverlay.Pos(near);
                     var radius = NavOverlay.Num(m["radius"]) ?? 5;
@@ -612,25 +870,30 @@ internal static class AtlasMerge
         return true;
     }
 
-    private static void Add(List<JsonObject> recs, JsonObject op, string layer, List<string> warnings)
+    private static bool Same(JsonObject a, JsonObject b, Kind kind)
+    {
+        if (kind.Same != null && kind.Same(a, b))
+            return true;
+        if (!string.Equals(kind.Name(a), kind.Name(b), StringComparison.OrdinalIgnoreCase) || kind.Type(a) != kind.Type(b))
+            return false;
+        return kind.Pos(a, out var ax, out var ay) && kind.Pos(b, out var bx, out var by)
+               && Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) <= 2.0;
+    }
+
+    private static void Add(List<JsonObject> recs, JsonObject op, string layer, Kind kind, List<string> warnings)
     {
         var id = NavOverlay.Str(op["id"]);
         if (op["entry"] is not JsonObject entry)
         {
-            warnings.Add($"overlay-bad-op: add {id} has no entry");
+            warnings.Add($"overlay-bad-op: add {id} has no entry ({kind.Label})");
             return;
         }
 
         var e = (JsonObject)entry.DeepClone();
         var conf = NavOverlay.Str(op["confidence"]) ?? "manual";
-        var haveP = TryWorld(e, out var px, out var py);
         foreach (var r in recs.ToList())
         {
-            if (!haveP || !TryWorld(r, out var rx, out var ry))
-                continue;
-            if (!string.Equals(NavOverlay.Str(r["name"]), NavOverlay.Str(e["name"]), StringComparison.OrdinalIgnoreCase)
-                || NavOverlay.Str(r["type"]) != NavOverlay.Str(e["type"])
-                || Math.Sqrt((px - rx) * (px - rx) + (py - ry) * (py - ry)) > 2.0)
+            if (!Same(r, e, kind))
                 continue;
             var old = NavOverlay.Str(r["_confidence"]);
             if (old != null && Low.Contains(old) && Array.IndexOf(Confidence, conf) < Array.IndexOf(Confidence, old))
@@ -640,14 +903,15 @@ internal static class AtlasMerge
                 break;
             }
 
-            warnings.Add($"duplicate add skipped: {id}");
+            warnings.Add($"duplicate add skipped: {id} ({kind.Label})");
             return;
         }
 
         e["_layer"] = layer;
         e["_op"] = id;
         e["_confidence"] = conf;
-        e["_onmap"] = true;
+        if (kind.OnMap)
+            e["_onmap"] = true;
         recs.Add(e);
     }
 }

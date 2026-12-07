@@ -26,7 +26,10 @@ First match wins (`rectl nav where` prints the result, `nav check` adds the trai
 
 Relative paths from 2 and 3 are ignored with a warning.  An explicit dir that doesn't exist is an error (exit 3).
 Server: `--server`, env `REDOX_NAV_SERVER`, `local.json`, then `ilt`.  Overlay dir: `--overlay`, env
-`REDOX_NAVOVERLAY`, `local.json`, then `<mono-root>/navdata/overlay`.  Overlays are not applied yet.
+`REDOX_NAVOVERLAY`, `local.json`, then `<mono-root>/navdata/overlay`.  Overlays are applied in planning: avoid
+circles and polygons (`filter`/`both` keep the corridor off them, then bend; `steer` only bends), manual links,
+`nomesh` and `portal-avoid-off`.  Atlas ops merge portals, locations, recalls, the Town Network and teleports; `nav
+info` counts each by layer, and `nav path` lists `avoidAreasCrossed`.
 
 ## Commands
 

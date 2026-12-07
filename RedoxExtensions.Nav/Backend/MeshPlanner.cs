@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using RedoxExtensions.Nav.Compat;
@@ -22,6 +23,7 @@ internal sealed class MeshPlanner : IPathPlanner
     private List<PortalAvoid.Spot>? _atlasSpots;
     private double _atlasSpotsRadius = double.NaN;
     private TilePathFinder? _finder;
+    private readonly ConditionalWeakTable<AvoidArea, KeepOutPolygon> _polygons = new();
 
     public MeshPlanner(NavData data)
     {
@@ -38,6 +40,7 @@ internal sealed class MeshPlanner : IPathPlanner
         public bool Partial, FellBack;
         public List<(double X, double Y, double Z)> Corners = new();
         public int PortalsAvoided, Bent, Pushed;
+        public List<string> Through = new();
 
         public bool Exists => Corners.Count >= 2 && Status is PathStatus.Ok or PathStatus.Partial;
     }
@@ -82,11 +85,12 @@ internal sealed class MeshPlanner : IPathPlanner
 
         var sameLand = _data.SameLand(from, to);
         var result = Plan(from, to, options, straight, clock);
-        if (!result.HasPath && options.UseStaticAvoids && StaticAvoidsFor(from, to).Count > 0)
+        var hardStatic = options.UseStaticAvoids ? StaticAvoidsFor(from, to).Where(a => a.Hard).ToList() : new List<AvoidArea>();
+        if ((!result.HasPath || result.AvoidAreasCrossed.Count > 0) && hardStatic.Count > 0)
         {
             var relaxed = Plan(from, to, WithoutStatic(options), straight, clock);
-            if (relaxed.HasPath)
-                result = With(relaxed, note: Join(relaxed.Note, "avoid-relaxed: " + string.Join(",", StaticAvoidsFor(from, to).Select(a => a.Id))));
+            if (relaxed.HasPath && (!result.HasPath || !relaxed.FellBack))
+                result = With(relaxed, note: Join(relaxed.Note, "avoid-relaxed: " + string.Join(",", hardStatic.Select(a => a.Id))));
         }
 
         if (options.UseManualLinks && _data.ManualLinks.Count > 0)
@@ -139,9 +143,21 @@ internal sealed class MeshPlanner : IPathPlanner
             (c.Hard ? hard : soft).Add(new PortalAvoid.Spot(c.X, c.Y, radius, c.Label));
         }
 
+        var hardAreas = new List<KeepOutPolygon>();
+        var softAreas = new List<KeepOutPolygon>();
+        var hardCircles = new List<AvoidArea>();
         if (options.UseStaticAvoids)
+        {
             foreach (var area in StaticAvoidsFor(from, to))
-                (area.Hard ? hard : soft).Add(new PortalAvoid.Spot(area.Center.X, area.Center.Y, area.Radius, area.Id));
+            {
+                if (area.Polygon != null)
+                    (area.Hard ? hardAreas : softAreas).Add(_polygons.GetValue(area, KeepOutPolygon.From));
+                else
+                    (area.Hard ? hard : soft).Add(new PortalAvoid.Spot(area.Center.X, area.Center.Y, area.Radius, area.Id));
+                if (area.Hard && area.Polygon == null)
+                    hardCircles.Add(area);
+            }
+        }
 
         var atlasOn = options.Portals != PortalPolicy.Off;
         var atlas = atlasOn ? WithoutOff(AtlasSpots(options.PortalRadius + 1.0)) : new List<PortalAvoid.Spot>();
@@ -159,10 +175,10 @@ internal sealed class MeshPlanner : IPathPlanner
             }
             else
             {
-                outcome = Direct(from, to, options, hard, atlas, ownPortal, x0, y0, x1, y1);
+                outcome = Direct(from, to, options, hard, hardAreas, atlas, ownPortal, x0, y0, x1, y1);
                 if (mode == PathMode.Auto && outcome.Partial && _data.HasGraph)
                 {
-                    var graph = Graph(from, to, options, hard, atlas, ownPortal);
+                    var graph = Graph(from, to, options, hard, hardAreas, atlas, ownPortal);
                     if (graph.Exists && !graph.Partial)
                     {
                         graph.Mode = "graph(after direct partial)";
@@ -173,11 +189,17 @@ internal sealed class MeshPlanner : IPathPlanner
         }
         else
         {
-            outcome = Graph(from, to, options, hard, atlas, ownPortal);
+            outcome = Graph(from, to, options, hard, hardAreas, atlas, ownPortal);
         }
 
-        if (outcome.Exists && soft.Count > 0)
-            Bend(outcome, soft);
+        if (outcome.Exists && (soft.Count > 0 || hardAreas.Count > 0 || softAreas.Count > 0))
+            Bend(outcome, soft, hardAreas.Concat(softAreas).ToList());
+        if (outcome.Exists && (hardAreas.Count > 0 || hardCircles.Count > 0))
+        {
+            outcome.Through = Through(outcome.Corners, hardAreas, hardCircles);
+            if (outcome.Through.Count > 0)
+                outcome.Note = Join(outcome.Note, "through avoid area " + string.Join(",", outcome.Through));
+        }
 
         return Build(outcome, from, to, options, straight, clock);
     }
@@ -340,12 +362,13 @@ internal sealed class MeshPlanner : IPathPlanner
         };
     }
 
-    private Outcome Direct(WorldPoint s, WorldPoint g, PathOptions options, List<PortalAvoid.Spot> hard,
+    private Outcome Direct(WorldPoint s, WorldPoint g, PathOptions options, List<PortalAvoid.Spot> hard, List<KeepOutPolygon> areas,
                            List<PortalAvoid.Spot> atlas, WorldPoint? ownPortal, int x0, int y0, int x1, int y1)
     {
         _mesh.LoadBox(x0, y0, x1, y1);
         var flags = NavPathApi.PathAllowPartial;
         AvoidFilter? portals = null;
+        PortalAvoid? circles = null;
         var near = new List<PortalAvoid.Spot>();
         var minX = Math.Min(s.X, g.X) - AtlasNearMeters;
         var maxX = Math.Max(s.X, g.X) + AtlasNearMeters;
@@ -363,6 +386,7 @@ internal sealed class MeshPlanner : IPathPlanner
             else
                 avoid.Set(hard, near);
             portals = new AvoidFilter(avoid);
+            circles = avoid;
             flags |= NavPathApi.PathAvoidPortals;
         }
 
@@ -370,8 +394,11 @@ internal sealed class MeshPlanner : IPathPlanner
             flags |= NavPathApi.PathWallClearance;
 
         var r = new PathExResult();
-        var code = NavPathQuery.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners, portals,
-            options.WallClearance, r);
+        var code = areas.Count > 0
+            ? DirectPath.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners,
+                new KeepOutFilter(circles, areas), circles, options.WallClearance, r)
+            : NavPathQuery.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners, portals,
+                options.WallClearance, r);
         var o = new Outcome
         {
             Mode = "direct",
@@ -392,14 +419,14 @@ internal sealed class MeshPlanner : IPathPlanner
         if (r.FellBack && options.Portals == PortalPolicy.Strict && o.Exists)
         {
             o.Status = PathStatus.NoPath;
-            o.Note = Join(o.Note, "no way round the portals");
+            o.Note = Join(o.Note, areas.Count > 0 ? "no way round the portals or avoid areas" : "no way round the portals");
             o.Corners.Clear();
         }
 
         return o;
     }
 
-    private Outcome Graph(WorldPoint s, WorldPoint g, PathOptions options, List<PortalAvoid.Spot> hard,
+    private Outcome Graph(WorldPoint s, WorldPoint g, PathOptions options, List<PortalAvoid.Spot> hard, List<KeepOutPolygon> areas,
                           List<PortalAvoid.Spot> atlas, WorldPoint? ownPortal)
     {
         var finder = Finder();
@@ -410,7 +437,7 @@ internal sealed class MeshPlanner : IPathPlanner
         finder.StrictPortals = options.Portals == PortalPolicy.Strict;
         finder.NoGaps = !options.AllowGaps;
         finder.WallClearance = options.WallClearance;
-        finder.AvoidArea = null;
+        finder.AvoidArea = areas.Count == 0 ? null : (x, y) => areas.Any(a => a.Contains(x, y));
 
         var o = new Outcome { Mode = "graph" };
         var from = new WorldPt(s.X, s.Y, s.Z);
@@ -441,13 +468,13 @@ internal sealed class MeshPlanner : IPathPlanner
         return o;
     }
 
-    private void Bend(Outcome o, List<PortalAvoid.Spot> soft)
+    private void Bend(Outcome o, List<PortalAvoid.Spot> soft, List<KeepOutPolygon> areas)
     {
         var xs = o.Corners.Select(c => c.X).ToArray();
         var ys = o.Corners.Select(c => c.Y).ToArray();
         if (!NavPathQuery.TileBox(xs.Min(), ys.Min(), xs.Max(), ys.Max(), NavPathQuery.MaxTilesCap, true, out var x0, out var y0, out var x1, out var y1))
         {
-            o.Note = Join(o.Note, "soft circles not applied: path too long");
+            o.Note = Join(o.Note, "soft circles and avoid polygons not bent round: path too long");
             return;
         }
 
@@ -472,12 +499,80 @@ internal sealed class MeshPlanner : IPathPlanner
             return (float)corners[best].Z;
         }
 
+        bool OnMeshAt(double x, double y) => NavPathQuery.OnMesh(_mesh.Query, _plain, x, y, ZAt(x, y));
+        bool LegOnMesh((double X, double Y) a, (double X, double Y) b)
+        {
+            var len = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+            var n = Math.Max(1, (int)Math.Ceiling(len));
+            for (var k = 1; k < n; k++)
+                if (!OnMeshAt(a.X + (b.X - a.X) * k / n, a.Y + (b.Y - a.Y) * k / n))
+                    return false;
+            return true;
+        }
+
+        bool Good((double X, double Y) a, List<(double X, double Y)> way, (double X, double Y) b)
+        {
+            var prev = a;
+            foreach (var c in way.Append(b))
+            {
+                if ((c != b && !OnMeshAt(c.X, c.Y)) || !LegOnMesh(prev, c))
+                    return false;
+                prev = c;
+            }
+
+            return true;
+        }
+
         var wps = corners.Select(c => (c.X, c.Y)).ToList();
-        var bent = NavPathQuery.BendRoundPortals(_mesh.Query, avoid, wps, _plain, ZAt);
+        var bent = soft.Count > 0 ? NavPathQuery.BendRoundPortals(_mesh.Query, avoid, wps, _plain, ZAt) : wps;
+        if (areas.Count > 0)
+            bent = KeepOutPolygon.Bend(bent, areas, Good, (x, y) => ZAt(x, y));
         if (bent.Count == wps.Count && bent.SequenceEqual(wps))
             return;
         o.Bent += Math.Max(0, bent.Count - wps.Count);
         o.Corners = bent.Select(p => (p.X, p.Y, (double)ZAt(p.X, p.Y))).ToList();
+    }
+
+    private static List<string> Through(List<(double X, double Y, double Z)> corners, List<KeepOutPolygon> areas, List<AvoidArea> circles)
+    {
+        const double slack = 0.1;
+        var hit = new List<string>();
+        var last = corners.Count - 1;
+        foreach (var area in areas)
+        {
+            for (var i = 1; i <= last; i++)
+            {
+                var a = corners[i - 1];
+                var b = corners[i];
+                if ((i == 1 && area.Contains(a.X, a.Y)) || (i == last && area.Contains(b.X, b.Y)))
+                    continue;
+                if ((area.AtHeight(a.Z) || area.AtHeight(b.Z)) && area.Crosses(a.X, a.Y, b.X, b.Y))
+                {
+                    hit.Add(area.Id);
+                    break;
+                }
+            }
+        }
+
+        foreach (var c in circles)
+        {
+            double cx = c.Center.X, cy = c.Center.Y, r = c.Radius - slack;
+            bool In((double X, double Y, double Z) p) => Math.Sqrt((p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy)) < r;
+            for (var i = 1; i <= last; i++)
+            {
+                var a = corners[i - 1];
+                var b = corners[i];
+                if ((i == 1 && In(a)) || (i == last && In(b)))
+                    continue;
+                if (PortalAvoid.SegmentDistance(cx, cy, a.X, a.Y, b.X, b.Y) < r)
+                {
+                    hit.Add(c.Id);
+                    break;
+                }
+            }
+        }
+
+        return hit;
     }
 
     private PathResult Build(Outcome o, WorldPoint from, WorldPoint to, PathOptions options, double straight, Stopwatch clock)
@@ -522,7 +617,7 @@ internal sealed class MeshPlanner : IPathPlanner
             Status = o.Partial ? PathStatus.Partial : PathStatus.Ok,
             Corners = corners, Length2D = l2, Length3D = l3, StraightDistance = straight, EndDistance = end,
             Mode = o.Mode, Note = o.Note, PortalsAvoided = o.PortalsAvoided, Bent = o.Bent, Pushed = o.Pushed,
-            FellBack = o.FellBack, Gaps = gaps, ElapsedMs = clock.ElapsedMilliseconds,
+            FellBack = o.FellBack, Gaps = gaps, ElapsedMs = clock.ElapsedMilliseconds, AvoidAreasCrossed = o.Through,
         };
     }
 
@@ -605,11 +700,25 @@ internal sealed class MeshPlanner : IPathPlanner
     {
         if (Raycast(from, to).Fraction < 1)
             return false;
-        if (circles == null)
-            return true;
-        foreach (var c in circles)
-            if (PortalAvoid.SegmentDistance(c.X, c.Y, from.X, from.Y, to.X, to.Y) < c.Radius)
+        if (circles != null)
+            foreach (var c in circles)
+                if (PortalAvoid.SegmentDistance(c.X, c.Y, from.X, from.Y, to.X, to.Y) < c.Radius)
+                    return false;
+        foreach (var area in StaticAvoidsFor(from, to))
+        {
+            if (area.Polygon == null)
+            {
+                if (from.FlatDistanceTo(area.Center) >= area.Radius && to.FlatDistanceTo(area.Center) >= area.Radius
+                    && PortalAvoid.SegmentDistance(area.Center.X, area.Center.Y, from.X, from.Y, to.X, to.Y) < area.Radius)
+                    return false;
+                continue;
+            }
+
+            var p = _polygons.GetValue(area, KeepOutPolygon.From);
+            if (!p.Contains(from.X, from.Y) && !p.Contains(to.X, to.Y) && p.Crosses(from.X, from.Y, to.X, to.Y))
                 return false;
+        }
+
         return true;
     }
 
@@ -687,6 +796,6 @@ internal sealed class MeshPlanner : IPathPlanner
         StraightDistance = r.StraightDistance, EndDistance = r.EndDistance, Mode = r.Mode, Note = note ?? r.Note,
         PortalsAvoided = r.PortalsAvoided, Bent = r.Bent, Pushed = r.Pushed, FellBack = r.FellBack, Gaps = r.Gaps,
         DetourGuardTripped = guardTripped ?? r.DetourGuardTripped, MinClearance = r.MinClearance, Cells = r.Cells,
-        ElapsedMs = r.ElapsedMs, ManualLinks = r.ManualLinks,
+        ElapsedMs = r.ElapsedMs, ManualLinks = r.ManualLinks, AvoidAreasCrossed = r.AvoidAreasCrossed,
     };
 }
