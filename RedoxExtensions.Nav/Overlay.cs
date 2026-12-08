@@ -21,6 +21,15 @@ public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellP
     public string? CellId { get; init; }
 
     public string? Place { get; init; }
+
+    /// <summary>The object id of a fixed object (an observed entry's <c>guid</c>): <c>/ub usel</c> takes it in place of the name.</summary>
+    public long? Guid { get; init; }
+
+    /// <summary>The add op's confidence (<c>observed</c>, <c>manual</c>, ...); null for a base record.</summary>
+    public string? Confidence { get; init; }
+
+    /// <summary>When the record was last confirmed: the op's <c>evidence.last</c>, else its <c>added</c> date.</summary>
+    public string? Seen { get; init; }
 }
 
 public sealed record MapRecall(int Spell, string Name, WorldPoint? At, CellPos? Cell, string Layer, string? OpId, JsonObject Record);
@@ -703,7 +712,11 @@ internal static class AtlasMerge
     public static List<MapLocation> ToLocations(List<JsonObject> recs) =>
         recs.Select(r => new MapLocation(NavOverlay.Str(r["name"]) ?? "", NavOverlay.Str(r["type"]) ?? "",
             OnMap(r) ? WorldOf(r) : null, CellOf(r), LayerOf(r), NavOverlay.Str(r["_op"]))
-        { CellId = NavOverlay.Str(r["cell"]), Place = NavOverlay.Str(r["place"]) }).ToList();
+        {
+            CellId = NavOverlay.Str(r["cell"]), Place = NavOverlay.Str(r["place"]),
+            Guid = NavOverlay.Num(r["guid"]) is { } g ? (long)g : null,
+            Confidence = NavOverlay.Str(r["_confidence"]), Seen = NavOverlay.Str(r["_seen"]),
+        }).ToList();
 
     private static bool OnMap(JsonObject r) => r["_onmap"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on;
 
@@ -982,6 +995,8 @@ internal static class AtlasMerge
         e["_layer"] = layer;
         e["_op"] = id;
         e["_confidence"] = conf;
+        if ((NavOverlay.Str((op["evidence"] as JsonObject)?["last"]) ?? NavOverlay.Str(op["added"])) is { } seen)
+            e["_seen"] = seen;
         if (kind.OnMap)
             e["_onmap"] = true;
         recs.Add(e);

@@ -297,12 +297,37 @@ public class AnalyzerTests
         Assert.That(Num(bert["match"]!["near"]!["y"]), Is.EqualTo(60).Within(0.01));
         Assert.That(Num(bert["set"]!["x"]), Is.EqualTo(33.5).Within(0.001));
         Assert.That(plan.Items.Any(i => i.Id == "obs-avoid-da55-bert-fisher"), Is.True, "an avoid circle at the new spot");
-        Assert.That(plan.Items.Any(i => i.Id == "obs-avoid-da55-anna-smith"), Is.False);
+        // A confirmed NPC gets an avoid circle too (field test: routes stuck on known NPCs), and its base record (map
+        // spot only) gets the exact cell position.
+        var anna = plan.Items.Single(i => i.Id == "obs-avoid-da55-anna-smith");
+        Assert.That(anna.Code, Is.EqualTo("npc-confirmed"));
+        var refine = plan.Items.Single(i => i.Id == "obs-npc-da55-anna-smith");
+        Assert.That(refine.Code, Is.EqualTo("npc-refined"));
+        Assert.That((string?)refine.Json["op"], Is.EqualTo("override"));
+        Assert.That((string?)refine.Json["match"]!["name"], Is.EqualTo("Anna Smith"));
+        Assert.That((string?)refine.Json["set"]!["cell"], Is.EqualTo("DA55000A"), "the outdoor cell the spot is in");
+        Assert.That(Num(refine.Json["set"]!["x"]), Is.EqualTo(32.5).Within(0.001));
 
         Assert.That(plan.Report.Any(r => r.Code == "moved-far" && r.Text.Contains("Cora Miller")), Is.True, "moved 50 m");
         Assert.That(plan.Report.Any(r => r.Code == "moved-far" && r.Text.Contains("Bert Fisher")), Is.False, "moved 3.5 m");
         // The record that was already in the ilt layer is touched only by a new entry, so no conflict is reported for it.
         Assert.That(plan.Report.Any(r => r.Code == "conflict"), Is.False);
+    }
+
+    [Test]
+    public void AFixedNpcCarriesItsObjectIdAndAMovingIdDoesNot()
+    {
+        var s = new SpoolScript(100);
+        s.Sight(s.T(18, 0), 0x701A36BD, 7, "Oi-Tong Ye ", "Npc", "DA550177", 131.44, 102.9);
+        s.Sight(s.T(18, 0, 1), 0x5000_0001, 8, "Gina Rowe", "Npc", "DA55001D", 50, 50);
+
+        var plan = _sb.Plan(NavAtlas.Empty, null, s);
+
+        var oi = plan.Items.Single(i => i.Id == "obs-npc-da55-oi-tong-ye").Json;
+        Assert.That((long?)oi["entry"]!["guid"], Is.EqualTo(0x701A36BD));
+        Assert.That((string?)oi["entry"]!["name"], Is.EqualTo("Oi-Tong Ye "), "the exact game name is kept");
+        var gina = plan.Items.Single(i => i.Id == "obs-npc-da55-gina-rowe").Json;
+        Assert.That(gina["entry"]!["guid"], Is.Null);
     }
 
     [Test]

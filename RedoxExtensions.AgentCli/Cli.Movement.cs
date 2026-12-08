@@ -130,6 +130,16 @@ public partial class Cli
 
         if (first == "to")
         {
+            try
+            {
+                this.ExpandGoToPlace(parsed);
+            }
+            catch (Exception e) when (e is PlaceSearchException or NavDataException)
+            {
+                this._err.WriteLine(e.Message);
+                return e is NavDataException ? ExitNoData : ExitFailed;
+            }
+
             var coords = parsed.Positionals.Skip(1).ToList();
             var points = new List<(double Ew, double Ns)>();
             for (var i = 0; i + 1 < coords.Count; i += 2)

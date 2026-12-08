@@ -21,7 +21,7 @@ public partial class Cli
     {
         if (parsed.Positionals.Count == 0)
         {
-            this._err.WriteLine("Usage: rectl nav path|info|where|check|emit|validate|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
+            this._err.WriteLine("Usage: rectl nav path|find|scout|info|where|check|emit|validate|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
             return ExitUsage;
         }
 
@@ -33,7 +33,9 @@ public partial class Cli
                 this.RegisterIndoor(parsed);
             return sub switch
             {
-                "path" => this.NavPath(parsed, rest),
+                "path" => this.ExpandPathPlaces(parsed, rest) ? this.NavPath(parsed, rest) : ExitUsage,
+                "find" => this.NavFind(parsed, rest),
+                "scout" => this.NavScout(parsed, rest),
                 "info" => this.NavInfo(parsed, rest),
                 "where" => this.NavWhere(parsed),
                 "check" => this.NavCheck(parsed),
@@ -52,6 +54,11 @@ public partial class Cli
         {
             this._err.WriteLine(e.Message);
             return ExitNoData;
+        }
+        catch (PlaceSearchException e)
+        {
+            this._err.WriteLine(e.Message);
+            return ExitFailed;
         }
     }
 

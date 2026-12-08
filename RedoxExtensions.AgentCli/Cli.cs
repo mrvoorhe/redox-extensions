@@ -142,6 +142,19 @@ public partial class Cli
                                        Plan a walk on the RynthNav navmesh (offline: no game needed).  z is VT
                                        units (meters/240).  Prints the corners as JSON.  Exit 1 if the path is
                                        partial or there is none, 3 if there is no NavData.
+          nav find <name> [--type NPC|Vendor|Portal|Town|...] [--near <ew>,<ns>] [--wait <s>] [--limit <n>]
+                                       Places in the merged Atlas (every layer, observed files included) whose
+                                       name contains <name> (case and surrounding spaces ignored): position,
+                                       cell, layer, confidence, last seen, object id (guid) and the go to args.
+                                       --wait reloads until a match shows up.  Exit 1 if none.
+          nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--format json|walkto]
+                                       Stops that bring every part of the area within sight range (the client
+                                       gets every NPC, door and portal there, indoors included), ordered from
+                                       --from.  Walk them with go to --mesh and run nav find after each.
+          A point can be place:<name> (quoted if it has spaces) in nav path and as go to --mesh's last point:
+                                       the Atlas place of that name; indoors it sets the cell, --z and
+                                       --goal-cell.  Several matches fail unless --near <ew>,<ns> picks one
+                                       (--place-type narrows by type).
           nav info <ew> <ns> | <landblock hex>
                                        Tile kind, floors, wall distance and nearest portals at a point
           nav path --from-cell <landcell> <x> <y> <z> --to-cell <landcell> <x> <y> <z> (or nav points for either end)
@@ -837,6 +850,8 @@ public partial class Cli
             ["--pid"] = "pid",
             ["--dir"] = "dir",
             ["--timeout"] = "timeout",
+            ["--from"] = "from",
+            ["--place-type"] = "place-type",
             ["--wait"] = "wait",
             ["--kinds"] = "kinds",
             ["--since"] = "since",
@@ -972,6 +987,9 @@ public partial class Cli
         public string Get(string name) => this._options.TryGetValue(name, out var value) ? value : null;
 
         public bool Has(string name) => this._options.ContainsKey(name);
+
+        /// <summary>Sets an option after parsing (a place: point expands into --to-cell, --z, --goal-cell).</summary>
+        public void Set(string name, string value) => this._options[name] = value;
 
         public int? GetInt(string name) => this.Get(name) is { } v ? int.TryParse(v, out var i) ? i : throw new ArgumentException($"--{name} must be a number") : null;
 

@@ -197,7 +197,8 @@ internal sealed class AnalysisPass
         return best;
     }
 
-    private static bool NameEq(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    // Game names can end in a space ("Oi-Tong Ye " in game, "Oi-Tong Ye" in the base Atlas): compare them trimmed.
+    private static bool NameEq(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     // ---------------------------------------------------------------------------------------------------------
     // Run
@@ -446,6 +447,14 @@ internal sealed class AnalysisPass
             {
                 _seenLocations.Add(match.Rec);
                 Verdict(e, match.Rec.OpId ?? match.Rec.Name, "confirmed", EntityEvidence(e), e.FirstDate, e.LastDate, null);
+                // A known NPC blocks a walk as much as a new one (field test 2026-12-07: a route up the stairs stuck on
+                // a confirmed NPC twice), so every fixed NPC gets a circle; the Atlas record itself stays as it is.
+                if (!stone)
+                    EmitAvoid(items, e, "npc-confirmed");
+                // A base record has the map spot only: add the exact cell, floor and object id, so a walk to it by name
+                // (rectl nav find, place:<name>) reaches the right floor.
+                if (!stone && match.Rec.Cell == null)
+                    EmitRefine(items, e, match.Rec);
                 continue;
             }
 
@@ -470,6 +479,9 @@ internal sealed class AnalysisPass
             entry["place"] = "outdoor";
         if (e.Wcid != null)
             entry["wcid"] = e.Wcid.Value;
+        // Fixed objects keep their id, and /ub usel takes an id in place of a name (names can end in a space).
+        if (e.Fixed && e.Sightings.Count > 0)
+            entry["guid"] = e.Sightings[^1].ObjId;
         if (!e.Pos.IsIndoor)
         {
             var nav = e.Pos.ToNav();
@@ -483,7 +495,7 @@ internal sealed class AnalysisPass
         return entry;
     }
 
-    private static void EmitAvoid(List<PlannedItem> items, EntityInfo e)
+    private static void EmitAvoid(List<PlannedItem> items, EntityInfo e, string? code = null)
     {
         var id = AvoidId(e.StableId);
         var circle = new JsonObject
@@ -492,7 +504,7 @@ internal sealed class AnalysisPass
             ["zRange"] = new JsonArray(R.AvoidZLow, R.AvoidZHigh), ["names"] = new JsonArray(e.Name), ["use"] = R.AvoidUse,
         };
         Stamp(circle, e.FirstDate, EntityEvidence(e));
-        items.Add(new PlannedItem(AvoidFile, id, circle, e.StableId, e.Codes.LastOrDefault() ?? "npc-new", e.Type, e.Name));
+        items.Add(new PlannedItem(AvoidFile, id, circle, e.StableId, code ?? e.Codes.LastOrDefault() ?? "npc-new", e.Type, e.Name));
     }
 
     private void EmitNew(List<PlannedItem> items, EntityInfo e, string code)
@@ -504,6 +516,21 @@ internal sealed class AnalysisPass
         items.Add(new PlannedItem(LocationsFile, e.StableId, op, e.StableId, code, e.Type, e.Name));
         if (code == "npc-new")
             EmitAvoid(items, e);
+    }
+
+    private static void EmitRefine(List<PlannedItem> items, EntityInfo e, MapLocation rec)
+    {
+        var op = Op("override", e.StableId);
+        op["match"] = NearMatch(rec.Type, rec.Name, RecPos(rec.At, rec.Cell)!.Value);
+        var set = new JsonObject
+        {
+            ["cell"] = e.Pos.Landcell.ToString("X8"), ["x"] = Round2(e.Pos.X), ["y"] = Round2(e.Pos.Y), ["z"] = Round2(e.Pos.Z),
+        };
+        if (e.Fixed && e.Sightings.Count > 0)
+            set["guid"] = e.Sightings[^1].ObjId;
+        op["set"] = set;
+        Stamp(op, e.FirstDate, EntityEvidence(e));
+        items.Add(new PlannedItem(LocationsFile, e.StableId, op, e.StableId, "npc-refined", e.Type, e.Name));
     }
 
     private void EmitMoved(List<PlannedItem> items, EntityInfo e, MapLocation rec, double distance)

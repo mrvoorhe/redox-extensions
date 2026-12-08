@@ -328,6 +328,19 @@ public static class ObserverCommands
 
     // ---------------------------------------------------------------- status
 
+    internal static string LagText(DateTime? oldestPending, DateTime? newestWrite, DateTime nowUtc, bool running)
+    {
+        if (oldestPending is { } pending)
+        {
+            var behind = Math.Max(0, (nowUtc - pending).TotalSeconds);
+            return $"lag: behind, unread lines written {behind:0} s ago{(running ? "" : " (no Observer running)")}";
+        }
+
+        return newestWrite is { } w
+            ? $"lag: caught up (newest spool write {w:yyyy-MM-ddTHH:mm:ssZ})"
+            : "lag: caught up (no live spool files)";
+    }
+
     public static int Status(ObserverOptions o, TextWriter output)
     {
         if (string.IsNullOrEmpty(o.SpoolDir) || string.IsNullOrEmpty(o.DbPath))
@@ -373,16 +386,32 @@ public static class ObserverCommands
 
             var files = Ingestor.Enumerate(o.SpoolDir, true);
             output.WriteLine($"spool files: {files.Count(f => !f.Gz)} live, {files.Count(f => f.Gz)} archived");
+            DateTime? newestWrite = null, oldestPending = null;
             foreach (var f in files)
             {
                 long size;
-                try { size = f.Gz ? -1 : new FileInfo(f.Path).Length; }
+                DateTime written = default;
+                try
+                {
+                    size = f.Gz ? -1 : new FileInfo(f.Path).Length;
+                    if (!f.Gz)
+                        written = File.GetLastWriteTimeUtc(f.Path);
+                }
                 catch (IOException) { size = -1; }
                 progress.TryGetValue(f.Key, out var p);
                 var known = progress.ContainsKey(f.Key);
+                var pending = !f.Gz && size > 0 && (!known || p.Offset < size);
+                if (!f.Gz && size >= 0 && (newestWrite == null || written > newestWrite))
+                    newestWrite = written;
+                if (pending && (oldestPending == null || written < oldestPending))
+                    oldestPending = written;
                 var state = f.Gz ? "archived" : !known ? "new" : p.Offset >= size ? "read" : $"pending {size - p.Offset} bytes";
                 output.WriteLine($"  {f.Key}: {state}" + (known ? $", offset {p.Offset}, {p.Lines} records, skipped {p.SkU} unknown {p.SkM} malformed" : ""));
             }
+
+            // Plan §7.2: tells a stalled Observer from an NPC that isn't there.  Behind = a live spool file has lines the
+            // database hasn't read; the age is counted from that file's last write.
+            output.WriteLine(LagText(oldestPending, newestWrite, DateTime.UtcNow, running));
 
             if (db == null) return Ok;
 
