@@ -39,16 +39,20 @@ public static class CoverageWriter
             }
         }
 
-        var rows = new JsonArray();
+        // One row per line (an indented array puts every number on its own line: 5x the size, unreadable diffs).
+        var sb = new System.Text.StringBuilder();
+        sb.Append("{\n  \"schema\": \"").Append(Schema).Append("\",\n");
+        sb.Append("  \"note\": \"outdoor 24 m squares a client stood in: [landblock, floor(x/24), floor(y/24), last UTC day]\",\n");
+        sb.Append("  \"squares\": [");
+        var first = true;
         foreach (var ((lb, i, j), day) in last)
-            rows.Add(new JsonArray(lb, i, j, day));
-        var doc = new JsonObject
         {
-            ["schema"] = Schema,
-            ["note"] = "outdoor 24 m squares a client stood in: [landblock, floor(x/24), floor(y/24), last UTC day]",
-            ["squares"] = rows,
-        };
-        return PublishJson.Render(doc);
+            sb.Append(first ? "\n    " : ",\n    ").Append(PublishJson.RenderLine(new JsonArray(lb, i, j, day)));
+            first = false;
+        }
+
+        sb.Append(first ? "]\n}\n" : "\n  ]\n}\n");
+        return sb.ToString();
     }
 
     public static void Write(OverlayLayout layout, SqliteConnection db) =>

@@ -264,7 +264,7 @@ public partial class Cli
             {
                 json["points"] = areaPoints;
                 json["stops"] = new JsonArray();
-                json["next"] = $"clients saw all of it in the last {ScoutRules.FreshDays:0} days: rectl nav find <name>, or --fresh to scout again";
+                json["next"] = $"clients saw all of it in the last {ScoutRules.FreshDays:0} days: use rectl nav find, or --fresh to scout again";
                 this.WriteJson(json);
             }
 
