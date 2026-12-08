@@ -114,16 +114,20 @@ public static class ObserverCommands
         }
 
         var first = true;
+        var summary = new IngestSummary(TimeSpan.FromMinutes(10));
+        var errorRepeats = new RepeatFilter(TimeSpan.FromHours(1));
         while (true)
         {
             var result = ingestor.IngestAll(false);
-            foreach (var err in result.Errors) Log($"ingest error: {err}");
+            foreach (var err in result.Errors)
+                if (errorRepeats.ShouldLog(err)) Log($"ingest error: {err}");
             if (result.Records + result.SkippedUnknown + result.SkippedMalformed > 0)
             {
                 dirty = true;
                 lastChange = DateTime.UtcNow;
                 ObserverMeta.SetNeedsAnalysis(db, true);
-                Log($"ingested {result.Records} records ({result.SkippedUnknown} unknown, {result.SkippedMalformed} malformed skipped)");
+                var line = summary.Add(result.Records, result.SkippedUnknown, result.SkippedMalformed);
+                if (line != null) Log(line);
             }
 
             if (result.FilesTouched > 0 || first)
@@ -146,6 +150,7 @@ public static class ObserverCommands
 
             if (!clientAlive && now - lastClient >= idle && result.Failed == 0)
             {
+                if (summary.Flush() is { } rest) Log(rest);
                 Log("no client running and the spool is fully read: final pass, exiting");
                 CallHooks(services, new ObserverContext(o, db, true));
                 return Ok;
@@ -158,6 +163,7 @@ public static class ObserverCommands
 
             if (WaitHandle.WaitAny(new WaitHandle[] { stop, changed }, wait) == 0)
             {
+                if (summary.Flush() is { } rest) Log(rest);
                 Log("stop requested, exiting");
                 return Ok;
             }

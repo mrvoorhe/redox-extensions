@@ -55,17 +55,25 @@ public sealed class OverlayPublisher : IPublisher
 
         var outcome = Apply(o, context.Db, plan, CommitMode.Auto);
         ObserverMeta.SetNeedsAnalysis(context.Db, false);
-        LogOutcome(outcome);
+        LogOutcome(outcome, _noCommitRepeats, _lintRepeats);
     }
 
-    public static void LogOutcome(PublishOutcome outcome)
+    // The run loop publishes after every burst of data; the same reason or lint error need not be logged each time.
+    private readonly RepeatFilter _noCommitRepeats = new(TimeSpan.FromHours(1));
+    private readonly RepeatFilter _lintRepeats = new(TimeSpan.FromHours(1));
+
+    /// <summary>Logs what a publish did.  With filters, a "no commit" reason or lint error set that is the same as the last
+    /// one logged (timestamps ignored) is skipped for up to an hour; without, everything is logged.</summary>
+    public static void LogOutcome(PublishOutcome outcome, RepeatFilter? noCommitRepeats = null, RepeatFilter? lintRepeats = null)
     {
         if (outcome.Written.Count + outcome.Deleted.Count > 0)
             ObserverLog.Write($"published: wrote {string.Join(", ", outcome.Written)}" +
                               (outcome.Deleted.Count > 0 ? $"; deleted {string.Join(", ", outcome.Deleted)}" : ""));
-        foreach (var e in outcome.Errors) ObserverLog.Write($"lint: {e}");
+        if (outcome.Errors.Count > 0 && (lintRepeats == null || lintRepeats.ShouldLog(string.Join(";", outcome.Errors))))
+            foreach (var e in outcome.Errors) ObserverLog.Write($"lint: {e}");
         if (outcome.Committed) ObserverLog.Write($"committed: {outcome.CommitMessage}");
-        else if (outcome.CommitNote.Length > 0) ObserverLog.Write($"no commit: {outcome.CommitNote}");
+        else if (outcome.CommitNote.Length > 0 && (noCommitRepeats == null || noCommitRepeats.ShouldLog(outcome.CommitNote)))
+            ObserverLog.Write($"no commit: {outcome.CommitNote}");
     }
 
     public PublishOutcome Apply(ObserverOptions o, SqliteConnection? db, PublishPlan plan, CommitMode mode)
