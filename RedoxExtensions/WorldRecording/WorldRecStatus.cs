@@ -21,6 +21,8 @@ public sealed class WorldRecStatus
     public double BackoffSeconds { get; set; }
     public DateTime? NextTryUtc { get; set; }
     public string Warning { get; set; }
+    public ObserverLag Lag { get; set; }
+    public DateTime NowUtc { get; set; } = DateTime.UtcNow;
 
     public Dictionary<string, object> ToDictionary() => new Dictionary<string, object>
     {
@@ -38,6 +40,13 @@ public sealed class WorldRecStatus
         ["backoffSeconds"] = this.BackoffSeconds,
         ["nextLaunchTry"] = this.NextTryUtc.HasValue ? WorldRecordJson.Iso(this.NextTryUtc.Value) : null,
         ["warning"] = this.Warning,
+        ["observerLag"] = this.Lag == null ? null : new Dictionary<string, object>
+        {
+            ["state"] = this.Lag.State,
+            ["unreadBytes"] = this.Lag.UnreadBytes,
+            ["observerUpdated"] = this.Lag.ObserverUpdatedUtc.HasValue ? WorldRecordJson.Iso(this.Lag.ObserverUpdatedUtc.Value) : null,
+            ["lastFileWrite"] = this.Lag.LastFileWrite,
+        },
     };
 
     public List<string> ToLines()
@@ -54,6 +63,11 @@ public sealed class WorldRecStatus
         if (!this.MonoRootSet)
             observer += " (observer.monoRoot isn't set in Global.json, so this client won't start it)";
         lines.Add("  observer : " + observer);
+        if (this.Lag != null)
+        {
+            lines.Add("  observer lag : " + this.Lag.Text(this.NowUtc));
+            lines.Add("  atlas files written : " + (this.Lag.LastFileWrite ?? "never"));
+        }
 
         lines.Add("  observer started by this client : " + (this.LastStartedUtc.HasValue
             ? this.LastStartedUtc.Value.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture) + ", pid " + this.LastStartedPid

@@ -158,3 +158,45 @@ public class ScoutPlannerTests
         Assert.That(plan.Uncovered, Is.EqualTo(plan.Points));
     }
 }
+
+[TestFixture]
+[Category("Nav")]
+public class ScoutCoverageTests
+{
+    [Test]
+    public void LoadKeepsSquaresVisitedWithinTheLastDaysAndSkipsBadRows()
+    {
+        var path = Path.Combine(TestContext.CurrentContext.WorkDirectory, "coverage-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, """
+                {"schema":"redox-observer/coverage/1","squares":[
+                  ["DA55",3,4,"2026-12-07"], ["DA55",0,0,"2026-11-01"], ["ZZZZ",1,1,"2026-12-07"], ["DA55",9,1,"2026-12-07"], [1,2]]}
+                """);
+
+            var fresh = ScoutCoverage.Load(path, new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc));
+
+            Assert.That(fresh, Has.Count.EqualTo(1));
+            Assert.That(fresh[0].X, Is.EqualTo(0xDA * 192 + 3.5 * 24).Within(1e-9));
+            Assert.That(fresh[0].Y, Is.EqualTo(0x55 * 192 + 4.5 * 24).Within(1e-9));
+            Assert.That(ScoutCoverage.Load(path + ".missing", DateTime.UtcNow), Is.Empty);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
+    public void UnseenDropsWhatAVisitedSquareSees()
+    {
+        var points = ScoutPlanner.CirclePoints(new WorldPoint(5000, 5000), 300);
+        var visited = new List<WorldPoint> { new(4800, 5000) };
+
+        var left = ScoutPlanner.Unseen(points, visited);
+
+        Assert.That(left.Count, Is.LessThan(points.Count));
+        Assert.That(left.All(p => p.FlatDistanceTo(visited[0]) > ScoutRules.SeenFromSquareMeters), Is.True);
+        Assert.That(ScoutPlanner.Unseen(points, new List<WorldPoint>()), Has.Count.EqualTo(points.Count));
+    }
+}

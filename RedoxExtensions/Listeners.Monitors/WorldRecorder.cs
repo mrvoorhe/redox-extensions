@@ -170,6 +170,8 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             status.LastWriteUtc = this._spool.LastWriteUtc;
         }
 
+        status.Lag = ObserverLag.Read(this._spoolDirectory, status.SpoolFile);
+
         return status;
     }
 

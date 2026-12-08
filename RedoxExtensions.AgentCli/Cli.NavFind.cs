@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -195,7 +196,7 @@ public partial class Cli
         var area = string.Join(" ", rest).Trim();
         if (area.Length == 0)
         {
-            this._err.WriteLine("Usage: rectl nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--format json|walkto]");
+            this._err.WriteLine("Usage: rectl nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--fresh] [--format json|walkto]");
             return ExitUsage;
         }
 
@@ -215,7 +216,7 @@ public partial class Cli
             start = WorldPoint.FromNav(fn[0], fn[1]);
         }
 
-        using var data = this.NavOpen(parsed, out _);
+        using var data = this.NavOpen(parsed, out var location);
         var json = new JsonObject { ["area"] = area };
         List<WorldPoint> points;
         var parts = area.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
@@ -243,6 +244,33 @@ public partial class Cli
             json["radius"] = radius;
         }
 
+        // Plan §7.3: skip what clients saw lately, from the squares the Observer's visit data says they stood in.
+        var areaPoints = points.Count;
+        var seen = 0;
+        if (!parsed.Has("fresh"))
+        {
+            var learned = location.Layers.FirstOrDefault(l => l.Name == "learned")?.Dir;
+            var visited = string.IsNullOrEmpty(learned) ? new List<WorldPoint>() : ScoutCoverage.Load(Path.Combine(learned, ScoutCoverage.FileName), DateTime.UtcNow);
+            points = ScoutPlanner.Unseen(points, visited);
+            seen = areaPoints - points.Count;
+        }
+
+        json["seenLately"] = seen;
+        if (points.Count == 0)
+        {
+            if (format == "walkto")
+                this._out.WriteLine();
+            else
+            {
+                json["points"] = areaPoints;
+                json["stops"] = new JsonArray();
+                json["next"] = $"clients saw all of it in the last {ScoutRules.FreshDays:0} days: rectl nav find <name>, or --fresh to scout again";
+                this.WriteJson(json);
+            }
+
+            return ExitOk;
+        }
+
         var planner = data.CreatePlanner();
         WorldPoint? Snap(WorldPoint p) =>
             data.GetTileKind(p.Landblock) == TileKind.Walkable && planner.TrySnap(p, ScoutRules.SnapMeters, out var g) ? g : null;
@@ -259,7 +287,8 @@ public partial class Cli
         }
 
         json["sightRange"] = plan.SightRange;
-        json["points"] = plan.Points;
+        json["points"] = areaPoints;
+        json["toScout"] = plan.Points;
         json["uncovered"] = plan.Uncovered;
         json["from"] = start is { } s0 ? NavPointJson(s0) : null;
         json["stops"] = new JsonArray(plan.Stops.Select(s =>

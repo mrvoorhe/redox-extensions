@@ -9,7 +9,9 @@ shapes, file locations, settings and the Observer's command line.
 ## Commands
 
 * `/re worldrec` or `/re worldrec status` - on/off, this client's spool file, counts this session (sightings,
-  visits, teleports), last write time, whether the Observer is running, who last started it, current launch back-off.
+  visits, teleports), last write time, whether the Observer is running, who last started it, current launch back-off,
+  and the Observer's lag on this client's spool file (`caught up` / `behind, N bytes unread`, from `observer.json`) with
+  the time it last wrote the observed files.
 * `/re worldrec on` / `/re worldrec off` - turns recording **on every client on the machine** (writes
   `Global.json`; each client rereads it every 30 s).  `off` also stops clients from launching the Observer.
 * Bridge request `worldrec` with `"action": "status"|"on"|"off"` (`on`/`off` need write mode).  CLI:
@@ -25,6 +27,7 @@ All under the plugin install directory `<bin>` (`WrapperUtilities.RedoxExtension
 | `<bin>/WorldRecorder/Global.json` | Machine-wide settings (below).  Missing file = defaults (recording **on**). |
 | `<bin>/WorldRecorder/spool/YYYY-MM-DD.<pid>.jsonl` | One file per game process per local day.  Only that process appends to it. |
 | `<bin>/WorldRecorder/spool/archive/YYYY-MM/*.jsonl.gz` | Fully read spool files older than 7 days, gzipped by the Observer.  Never deleted. |
+| `<bin>/WorldRecorder/spool/observer.json` | Written by the Observer after a pass that read something and after each publish: `{"schema":"redox-observer/read/1","updated":"<iso>","lastFileWrite":"<iso>"|null,"files":{"<spool file name>":<bytes read>}}` (live files only).  Clients read it for the lag line of `status`. |
 | `<bin>/Observer/` | The Observer build (`RedoxExtensions.Observer.exe` + dependencies). |
 
 ### Global.json
@@ -161,7 +164,9 @@ Defaults: `--mono-root` from `REDOX_MONO_ROOT`, for the read-only commands (`sta
 walking up from the exe folder and need `--mono-root` or `REDOX_MONO_ROOT`, so a build or test folder inside a repo never
 publishes into that repo; `--spool` from `navdata/local.json`
 `observerSpool`, else `<exe dir>/../WorldRecorder/spool`; `--db` from `observerDb`, else
-`<mono>/navdata/learned/<server>/observer.db`; server from `NavDataLocator` (`local.json` `server`, default `ilt`).
+`<mono>/navdata/learned/<server>/observer.db` (next to it each publish writes `coverage.json`: outdoor 24 m squares a
+client stood in, `[landblock, floor(x/24), floor(y/24), last UTC day]` rows, which `rectl nav scout` uses to skip
+what was seen in the last 7 days); server from `NavDataLocator` (`local.json` `server`, default `ilt`).
 `observerAutocommit` (bool, default true) in `local.json` turns the daily commit on or off.
 
 Exit codes: `0` success, or `run` found another Observer holding the mutex; `1` error; `2` usage; `3` a writing

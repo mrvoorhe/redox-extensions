@@ -20,6 +20,66 @@ public static class ScoutRules
 
     /// <summary>How far a candidate stop may be moved to reach the walkable mesh.</summary>
     public const double SnapMeters = 8;
+
+    /// <summary>Without --fresh, nav scout skips what clients saw from squares they stood in within this many days.</summary>
+    public const double FreshDays = 7;
+
+    /// <summary>A point counts as seen from a visited square when its centre is this close: the sight range less half a
+    /// square, since the client may have stood anywhere in it.</summary>
+    public const double SeenFromSquareMeters = SightRangeMeters - GridMeters / 2;
+}
+
+/// <summary>
+/// The Observer's <c>navdata/learned/&lt;server&gt;/coverage.json</c>: outdoor 24 m squares a client stood in, with the
+/// last UTC day (<c>[landblock, floor(x/24), floor(y/24), day]</c> rows).
+/// </summary>
+public static class ScoutCoverage
+{
+    public const string FileName = "coverage.json";
+
+    /// <summary>The centres of the squares visited on or after <paramref name="nowUtc"/> less <paramref name="days"/>
+    /// (whole days, UTC).  A missing or unreadable file gives none; bad rows are skipped.</summary>
+    public static List<WorldPoint> Load(string path, DateTime nowUtc, double days = ScoutRules.FreshDays)
+    {
+        var list = new List<WorldPoint>();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            return list;
+        System.Text.Json.Nodes.JsonNode? root;
+        try
+        {
+            root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return list;
+        }
+
+        var oldest = nowUtc.ToUniversalTime().Date.AddDays(-Math.Floor(days)).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (root?["squares"] is not System.Text.Json.Nodes.JsonArray rows)
+            return list;
+        foreach (var row in rows)
+        {
+            try
+            {
+                if (row is not System.Text.Json.Nodes.JsonArray { Count: 4 } r)
+                    continue;
+                var day = r[3]!.GetValue<string>();
+                if (string.CompareOrdinal(day, oldest) < 0)
+                    continue;
+                var lb = ushort.Parse(r[0]!.GetValue<string>(), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture);
+                int i = r[1]!.GetValue<int>(), j = r[2]!.GetValue<int>();
+                if (i < 0 || j < 0 || i >= 8 || j >= 8)
+                    continue;
+                list.Add(new WorldPoint((lb >> 8) * WorldPoint.LandblockMeters + (i + 0.5) * ScoutRules.GridMeters,
+                                        (lb & 0xFF) * WorldPoint.LandblockMeters + (j + 0.5) * ScoutRules.GridMeters));
+            }
+            catch (Exception e) when (e is FormatException or InvalidOperationException or OverflowException)
+            {
+            }
+        }
+
+        return list;
+    }
 }
 
 /// <summary>One stop of a scout walk and how many of the area's points it sees.</summary>
@@ -127,6 +187,11 @@ public static class ScoutPlanner
         var stops = kept.Select(k => k.Stop with { Covers = k.Sees.Count }).ToList();
         return new ScoutPlan(NearestFirst(stops, start), points.Count, unreachable + left.Count, sight);
     }
+
+    /// <summary>The points no visited square centre sees (see <see cref="ScoutRules.SeenFromSquareMeters"/>).</summary>
+    public static List<WorldPoint> Unseen(IReadOnlyList<WorldPoint> points, IReadOnlyList<WorldPoint> visited,
+                                          double reach = ScoutRules.SeenFromSquareMeters) =>
+        visited.Count == 0 ? points.ToList() : points.Where(p => !visited.Any(v => v.FlatDistanceTo(p) <= reach)).ToList();
 
     private static List<ScoutStop> NearestFirst(List<ScoutStop> stops, WorldPoint? start)
     {

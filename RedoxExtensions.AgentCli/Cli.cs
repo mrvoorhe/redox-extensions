@@ -147,10 +147,12 @@ public partial class Cli
                                        name contains <name> (case and surrounding spaces ignored): position,
                                        cell, layer, confidence, last seen, object id (guid) and the go to args.
                                        --wait reloads until a match shows up.  Exit 1 if none.
-          nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--format json|walkto]
+          nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--fresh] [--format json|walkto]
                                        Stops that bring every part of the area within sight range (the client
                                        gets every NPC, door and portal there, indoors included), ordered from
                                        --from.  Walk them with go to --mesh and run nav find after each.
+                                       Skips what clients saw in the last 7 days (the Observer's
+                                       learned/<server>/coverage.json) unless --fresh.
           A point can be place:<name> (quoted if it has spaces) in nav path and as go to --mesh's last point:
                                        the Atlas place of that name; indoors it sets the cell, --z and
                                        --goal-cell.  Several matches fail unless --near <ew>,<ns> picks one
@@ -943,6 +945,7 @@ public partial class Cli
             ["--allow-drops"] = "allow-drops",
             ["--densify"] = "densify",
             ["--rebuild"] = "rebuild",
+            ["--fresh"] = "fresh",
         };
 
         private readonly Dictionary<string, string> _options = new();

@@ -111,6 +111,11 @@ public sealed class OverlayPublisher : IPublisher
         // Report and learned files are always written; the observed files only when lint passed.
         var conflicts = Conflicts.Find(applied.Kept, layout, handIds);
         WriteLearned(layout, plan, outcome, conflicts);
+        if (db != null)
+        {
+            try { CoverageWriter.Write(layout, db); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException) { outcome.Notes.Add($"coverage.json not written: {e.Message}"); }
+        }
 
         if (outcome.LintFailed)
         {

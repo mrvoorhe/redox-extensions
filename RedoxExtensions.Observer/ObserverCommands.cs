@@ -113,6 +113,7 @@ public static class ObserverCommands
             Log("the previous run left data unanalysed: analysing after the debounce");
         }
 
+        var first = true;
         while (true)
         {
             var result = ingestor.IngestAll(false);
@@ -125,6 +126,10 @@ public static class ObserverCommands
                 Log($"ingested {result.Records} records ({result.SkippedUnknown} unknown, {result.SkippedMalformed} malformed skipped)");
             }
 
+            if (result.FilesTouched > 0 || first)
+                WriteReadState(o, db);
+            first = false;
+
             foreach (var name in Archiver.Run(db, o.SpoolDir!, services.Today()))
                 Log($"archived {name}");
 
@@ -135,6 +140,7 @@ public static class ObserverCommands
             if (dirty && now - lastChange >= debounce)
             {
                 CallHooks(services, new ObserverContext(o, db, false));
+                WriteReadState(o, db);
                 dirty = false;
             }
 
@@ -156,6 +162,12 @@ public static class ObserverCommands
                 return Ok;
             }
         }
+    }
+
+    private static void WriteReadState(ObserverOptions o, SqliteConnection db)
+    {
+        try { ReadState.Write(o.SpoolDir!, db, DateTime.UtcNow); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log($"could not write {ReadState.FileName}: {e.Message}"); }
     }
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
