@@ -89,19 +89,44 @@ public class VisitTrackerTests
     [Test]
     public void CumulativeRecordsComeEverySixtySecondsAndCarryTheWholeVisit()
     {
+        // Moving within the first square only: nothing new to write, so the 60 s rule alone applies.
         var t = new VisitTracker();
         t.Sample(T0, Out(1, 1));
-        Assert.That(t.Sample(T0.AddSeconds(59), Out(30, 1)), Is.Empty);
+        Assert.That(t.Sample(T0.AddSeconds(5), Out(1, 1)), Has.Count.EqualTo(1), "the landing square");
+        Assert.That(t.Sample(T0.AddSeconds(64), Out(20, 1)), Is.Empty);
 
-        var first = t.Sample(T0.AddSeconds(60), Out(54, 1)).Single();
+        var first = t.Sample(T0.AddSeconds(65), Out(2, 2)).Single();
         Assert.That(first["leave"], Is.Null);
-        Assert.That(((List<int[]>)first["grid"]).Count, Is.EqualTo(3));
-        Assert.That(t.Sample(T0.AddSeconds(100), Out(54, 30)), Is.Empty);
+        Assert.That(((List<int[]>)first["grid"]).Count, Is.EqualTo(1));
+        Assert.That(t.Sample(T0.AddSeconds(100), Out(3, 3)), Is.Empty);
 
-        var second = t.Sample(T0.AddSeconds(120), Out(54, 1)).Single();
+        var second = t.Sample(T0.AddSeconds(125), Out(4, 4)).Single();
         Assert.That(second["leave"], Is.Null);
         Assert.That(second["enter"], Is.EqualTo(first["enter"]));
-        Assert.That(((List<int[]>)second["grid"]).Count, Is.EqualTo(4));
+    }
+
+    [Test]
+    public void ANewSquareOrCellIsWrittenWithinFiveSeconds()
+    {
+        var t = new VisitTracker();
+        t.Sample(T0, Out(1, 1));
+
+        // The landing square itself is written 5 s after arriving.
+        Assert.That(t.Sample(T0.AddSeconds(4), Out(2, 2)), Is.Empty);
+        var landing = t.Sample(T0.AddSeconds(5), Out(2, 2)).Single();
+        Assert.That(((List<int[]>)landing["grid"]).Count, Is.EqualTo(1));
+
+        // A new square: written at most every 5 s, with the whole visit so far.
+        Assert.That(t.Sample(T0.AddSeconds(7), Out(30, 1)), Is.Empty);
+        var walked = t.Sample(T0.AddSeconds(10), Out(54, 1)).Single();
+        Assert.That(((List<int[]>)walked["grid"]).Count, Is.EqualTo(3));
+        Assert.That(t.Sample(T0.AddSeconds(30), Out(54, 2)), Is.Empty, "same square: nothing new");
+
+        var indoor = new VisitTracker();
+        indoor.Sample(T0, In(0x022B));
+        Assert.That(indoor.Sample(T0.AddSeconds(5), In(0x022B)), Has.Count.EqualTo(1));
+        Assert.That(indoor.Sample(T0.AddSeconds(10), In(0x022B)), Is.Empty);
+        Assert.That(indoor.Sample(T0.AddSeconds(11), In(0x027D)), Has.Count.EqualTo(1));
     }
 
     [Test]

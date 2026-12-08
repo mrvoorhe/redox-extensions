@@ -960,13 +960,25 @@ public partial class Cli
             for (var i = 0; i < args.Length; i++)
             {
                 var arg = args[i];
+                // --name=value is the same as --name value (a value that starts with '-', like --from=-1.8,-21.5,
+                // needs no quoting this way).
+                string inline = null;
+                var eq = arg.StartsWith("--", StringComparison.Ordinal) ? arg.IndexOf('=') : -1;
+                if (result.Command != "raw" && eq > 2 && OptionNames.ContainsKey(arg[..eq]))
+                {
+                    inline = arg[(eq + 1)..];
+                    arg = arg[..eq];
+                }
+
                 if (result.Command != "raw" && OptionNames.TryGetValue(arg, out var name))
                 {
                     var arity = OptionArity.TryGetValue(name, out var n) ? n : 1;
-                    if (i + arity >= args.Length)
+                    var fromNext = inline == null ? arity : arity - 1;
+                    if (i + fromNext >= args.Length)
                         throw new ArgumentException(arity == 1 ? $"{arg} needs a value" : $"{arg} needs {arity} values");
-                    var value = string.Join(" ", args.Skip(i + 1).Take(arity));
-                    i += arity;
+                    var parts = args.Skip(i + 1).Take(fromNext);
+                    var value = string.Join(" ", inline == null ? parts : new[] { inline }.Concat(parts));
+                    i += fromNext;
                     result._options[name] = RepeatedOptions.Contains(name) && result._options.TryGetValue(name, out var earlier)
                         ? earlier + "\n" + value
                         : value;

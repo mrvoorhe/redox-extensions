@@ -5,12 +5,17 @@ namespace RedoxExtensions.WorldRecording;
 
 /// <summary>
 /// Tracks the player's visits.  A visit starts when the landblock changes or the player moves between outdoors and
-/// indoors, is written every <see cref="FlushInterval"/> while it lasts (with everything since its start) and once
-/// when it ends.  Not thread-safe.
+/// indoors, is written (with everything since its start) within <see cref="NewPlaceInterval"/> of reaching a grid
+/// square or cell it hadn't written yet, at least every <see cref="FlushInterval"/> while it lasts, and once when it ends.
+/// The quick write keeps the Observer's coverage.json (rectl nav scout) up to date while a character walks.
+/// Not thread-safe.
 /// </summary>
 public sealed class VisitTracker
 {
     public static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>A visit that reached a new square or cell is written this long after its last write at the earliest.</summary>
+    public static readonly TimeSpan NewPlaceInterval = TimeSpan.FromSeconds(5);
     public const double GridMeters = 24.0;
 
     private bool _open;
@@ -18,6 +23,7 @@ public sealed class VisitTracker
     private bool _indoor;
     private DateTime _enter;
     private DateTime _lastWrite;
+    private bool _unwritten;
     private readonly SortedDictionary<string, bool> _cells = new SortedDictionary<string, bool>(StringComparer.Ordinal);
     private readonly SortedDictionary<long, int[]> _grid = new SortedDictionary<long, int[]>();
 
@@ -47,10 +53,12 @@ public sealed class VisitTracker
             this.Add(pos);
         }
 
-        if (this._open && utc - this._lastWrite >= FlushInterval)
+        var since = utc - this._lastWrite;
+        if (this._open && (since >= FlushInterval || (this._unwritten && since >= NewPlaceInterval)))
         {
             records.Add(this.Record(utc, false));
             this._lastWrite = utc;
+            this._unwritten = false;
         }
 
         return records;
@@ -74,6 +82,7 @@ public sealed class VisitTracker
         this._indoor = pos.Indoor;
         this._enter = utc;
         this._lastWrite = utc;
+        this._unwritten = false;
         this._cells.Clear();
         this._grid.Clear();
         this.Started++;
@@ -83,13 +92,23 @@ public sealed class VisitTracker
     {
         if (pos.Indoor)
         {
-            this._cells[pos.CellHex] = true;
+            if (!this._cells.ContainsKey(pos.CellHex))
+            {
+                this._cells[pos.CellHex] = true;
+                this._unwritten = true;
+            }
+
             return;
         }
 
         var gx = (int)Math.Floor(pos.X / GridMeters);
         var gy = (int)Math.Floor(pos.Y / GridMeters);
-        this._grid[((long)gx << 32) | (uint)gy] = new[] { gx, gy };
+        var key = ((long)gx << 32) | (uint)gy;
+        if (!this._grid.ContainsKey(key))
+        {
+            this._grid[key] = new[] { gx, gy };
+            this._unwritten = true;
+        }
     }
 
     private Dictionary<string, object> Record(DateTime utc, bool ended)

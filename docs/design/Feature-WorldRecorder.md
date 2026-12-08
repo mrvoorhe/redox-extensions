@@ -97,7 +97,8 @@ later `CreateObject`) more than 1 m from where it was last recorded.
 
 * A visit starts when the player's landblock changes, or the player moves between outdoors and indoors (indoor =
   landcell low word `>= 0x0100`).
-* Written every 60 s while the visit lasts (`leave: null`) and once when it ends (`leave` set).  Each record carries
+* Written while the visit lasts (`leave: null`): within 5 s of reaching a grid square or cell not yet written (at
+  most every 5 s), and at least every 60 s; and once when it ends (`leave` set).  Each record carries
   everything seen **since the visit's `enter`** (not since the last record), so the last record for a
   `(session, lb, enter)` is the whole visit.  The Observer keeps only the latest record per `(pid, lb, enter)`.
 * `cells`: indoor cells entered, sorted, as 8 hex digits.  `grid`: outdoor 24 m grid squares visited,

@@ -124,6 +124,10 @@ public class NavFindCliTests
         Assert.That(stops.Count, Is.InRange(1, 4));
         Assert.That(json["uncovered"]!.GetValue<int>(), Is.Zero, "the whole 0..190 floor is walkable");
 
+        var equals = Run("nav", "scout", "Rexford", "--radius=90", "--from=-101.9,-101.9");
+        Assert.That(equals.Exit, Is.EqualTo(Cli.ExitOk), equals.Err + equals.Out);
+        Assert.That(JsonNode.Parse(equals.Out)!["stops"]!.ToJsonString(), Is.EqualTo(stops.ToJsonString()), "--name=value is --name value");
+
         var walk = Run("nav", "scout", "0000", "--format", "walkto");
         Assert.That(walk.Exit, Is.EqualTo(Cli.ExitOk), walk.Err);
         Assert.That(walk.Out.Trim().Split(' ').Length % 2, Is.Zero);
