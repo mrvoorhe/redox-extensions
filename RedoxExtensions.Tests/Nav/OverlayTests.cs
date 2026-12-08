@@ -149,6 +149,104 @@ public class OverlayTests
     }
 
     [Test]
+    public void ObservedGeometryLoadsAfterHandWrittenAndCountsAsObserved()
+    {
+        Write("ilt", "geometry/avoid.observed.json", Avoid(Circle("obs-npc-1", 40, 40, 2)));
+        Write("ilt", "geometry/avoid.json", Avoid(Circle("a-1", 10, 10, 2)));
+        Write("ilt", "geometry/links.observed.json", Links(
+            "{\"id\":\"obs-nm-1\",\"kind\":\"nomesh\",\"shape\":\"circle\",\"at\":{\"cell\":\"00000001\",\"x\":5,\"y\":5,\"z\":0},\"radius\":3,\"action\":\"proven-or-straight\"}"));
+
+        var overlay = NavOverlay.Load(Location("ilt"));
+
+        Assert.That(overlay.AvoidAreas.Select(a => a.Id), Is.EqualTo(new[] { "a-1", "obs-npc-1" }));
+        Assert.That(overlay.NoMesh.Select(a => a.Id), Is.EqualTo(new[] { "obs-nm-1" }));
+        Assert.That(overlay.Layers[0].Observed, Is.EqualTo(2));
+        Assert.That(overlay.Layers[0].Avoid, Is.EqualTo(2));
+        Assert.That(overlay.Layers[0].Files, Is.EqualTo(new[] { "geometry/avoid.json", "geometry/avoid.observed.json", "geometry/links.observed.json" }));
+        Assert.That(overlay.Warnings, Is.Empty);
+    }
+
+    [Test]
+    public void ADuplicateIdAcrossHandWrittenAndObservedGeometryWarnsAndKeepsTheHandWrittenOne()
+    {
+        Write("ilt", "geometry/avoid.json", Avoid(Circle("same-id", 10, 10, 2)));
+        Write("ilt", "geometry/avoid.observed.json", Avoid(Circle("same-id", 99, 99, 2), Circle("obs-2", 50, 50, 2)));
+
+        var overlay = NavOverlay.Load(Location("ilt"));
+
+        Assert.That(overlay.AvoidAreas.Select(a => a.Id), Is.EqualTo(new[] { "same-id", "obs-2" }));
+        Assert.That(overlay.AvoidAreas[0].Center.X, Is.EqualTo(10));
+        Assert.That(overlay.Warnings, Has.Some.Contains("duplicate id same-id"));
+    }
+
+    [Test]
+    public void ADisableInHandWrittenGeometryRemovesAnObservedEntry()
+    {
+        Write("ilt", "geometry/avoid.json", Avoid("{\"op\":\"disable\",\"id\":\"obs-npc-1\"}"));
+        Write("ilt", "geometry/avoid.observed.json", Avoid(Circle("obs-npc-1", 40, 40, 2)));
+
+        var overlay = NavOverlay.Load(Location("ilt"));
+
+        Assert.That(overlay.AvoidAreas, Is.Empty);
+        Assert.That(overlay.Warnings, Is.Empty);
+    }
+
+    private static string ObservedPortal(string id, string name, double x, double y, string extra = "") =>
+        $"{{\"op\":\"add\",\"id\":\"{id}\",\"confidence\":\"observed\",\"source\":\"observer\",\"added\":\"2026-12-01\"," +
+        "\"evidence\":{\"sightings\":3,\"days\":2,\"first\":\"2026-11-30\",\"last\":\"2026-12-01\"}," +
+        $"\"entry\":{{\"name\":\"{name}\",\"type\":\"Portal\",\"cell\":\"00000001\",\"x\":{x},\"y\":{y},\"z\":0{extra}}}}}";
+
+    [Test]
+    public void ObservedAtlasOpsApplyOverAWikiSeedAndKeepSpawnGroupAndTags()
+    {
+        Write("common", "atlas/locations.json", Locs(AddPortal("w-1", "Gate", 10, 10, "wiki")));
+        Write("ilt", "atlas/portals.observed.json",
+            "{\"schema\":\"redox-navoverlay/portals/1\",\"server\":\"ilt\",\"ops\":[" +
+            ObservedPortal("obs-portal-1", "Gate", 11, 10, ",\"spawnGroup\":\"obs-portalgroup-0001-gate\",\"tags\":[\"spawn-spot\"]") + "," +
+            ObservedPortal("obs-portal-2", "Gate", 90, 90, ",\"spawnGroup\":\"obs-portalgroup-0001-gate\",\"tags\":[\"spawn-spot\"]") + "]}");
+
+        var loc = Location("common", "ilt");
+        var overlay = NavOverlay.Load(loc);
+        var atlas = NavAtlas.Load(loc, overlay);
+
+        Assert.That(overlay.Warnings, Is.Empty);
+        Assert.That(overlay.Layers.Single(l => l.Name == "ilt").Observed, Is.EqualTo(2));
+        Assert.That(atlas.Portals.Select(p => p.OpId), Is.EquivalentTo(new[] { "obs-portal-1", "obs-portal-2" }));
+        Assert.That(atlas.Portals.All(p => p.SpawnGroup == "obs-portalgroup-0001-gate"), Is.True);
+        Assert.That(atlas.Portals.All(p => p.Tags!.SequenceEqual(new[] { "spawn-spot" })), Is.True);
+        Assert.That(atlas.Warnings, Has.Some.Contains("replaced wiki seed w-1 by obs-portal-1"));
+    }
+
+    [Test]
+    public void AnObservedOverrideInALaterLayerSetsSpawnGroupOnAHandWrittenPortal()
+    {
+        Write("common", "atlas/locations.json", Locs(AddPortal("c-1", "Gate", 10, 10)));
+        Write("ilt", "atlas/locations.observed.json", Locs(
+            "{\"op\":\"override\",\"id\":\"obs-ov\",\"confidence\":\"observed\",\"source\":\"observer\",\"match\":{\"name\":\"Gate\"},\"set\":{\"spawnGroup\":\"g-2\",\"tags\":[\"spawn-spot\"]}}"));
+
+        var loc = Location("common", "ilt");
+        var atlas = NavAtlas.Load(loc, NavOverlay.Load(loc));
+
+        var gate = atlas.Portals.Single();
+        Assert.That((gate.OpId, gate.Layer, gate.SpawnGroup), Is.EqualTo(("obs-ov", "ilt", "g-2")));
+        Assert.That(gate.Tags, Is.EqualTo(new[] { "spawn-spot" }));
+        Assert.That(atlas.Warnings, Is.Empty);
+    }
+
+    [Test]
+    public void SpawnGroupOnTheOpItselfPassesThroughToo()
+    {
+        Write("ilt", "atlas/portals.observed.json",
+            "{\"schema\":\"redox-navoverlay/portals/1\",\"ops\":[" +
+            ObservedPortal("obs-p", "Arch", 20, 20).Replace("\"entry\"", "\"spawnGroup\":\"g-1\",\"entry\"") + "]}");
+
+        var loc = Location("ilt");
+        var atlas = NavAtlas.Load(loc, NavOverlay.Load(loc));
+
+        Assert.That(atlas.Portals.Single().SpawnGroup, Is.EqualTo("g-1"));
+    }
+
+    [Test]
     public void AnOverlayPortalBendsThePathAndPortalAvoidOffLetsItThrough()
     {
         Write("ilt", "atlas/locations.json", Locs(AddPortal("i-1", "Hub Portal", 100, 60)));

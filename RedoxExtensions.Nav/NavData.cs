@@ -14,6 +14,9 @@ public sealed class NavDataOpenOptions
     public bool LoadGraph { get; init; } = true;
     public bool LoadAtlas { get; init; } = true;
     public bool LoadOverlays { get; init; } = true;
+
+    /// <summary>False leaves out the World Observer's own files and the learned layer (see <see cref="NavOverlay.Load"/>).</summary>
+    public bool IncludeObserved { get; init; } = true;
 }
 
 public sealed class NavData : IDisposable
@@ -80,7 +83,7 @@ public sealed class NavData : IDisposable
 
         data.SetId = data.Graph?.SetIdHex ?? loc.NavDataId ?? "";
         if (options.LoadOverlays)
-            data.Overlay = NavOverlay.Load(loc);
+            data.Overlay = NavOverlay.Load(loc, includeObserved: options.IncludeObserved);
         if (options.LoadAtlas)
             data.Atlas = NavAtlas.Load(loc, data.Overlay);
         data._warnings.AddRange(data.Overlay.Warnings);

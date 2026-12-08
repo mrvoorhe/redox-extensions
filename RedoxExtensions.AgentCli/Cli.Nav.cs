@@ -203,7 +203,7 @@ public partial class Cli
             {
                 ["name"] = l.Name, ["dir"] = l.Dir, ["exists"] = l.Exists,
                 ["avoid"] = l.Avoid, ["links"] = l.Links, ["nomesh"] = l.NoMesh, ["portalAvoidOff"] = l.PortalAvoidOff,
-                ["atlasOps"] = l.AtlasOps, ["files"] = new JsonArray(l.Files.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray()),
+                ["atlasOps"] = l.AtlasOps, ["observed"] = l.Observed, ["files"] = new JsonArray(l.Files.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray()),
             }).ToArray()),
             ["warnings"] = new JsonArray(data.Warnings.Select(w => (JsonNode)JsonValue.Create(w)!).ToArray()),
         };

@@ -18,3 +18,4 @@ TestResult.xml
 *.orig
 /Installs/
 RedoxExtensions.Nav/obj
+RedoxExtensions.Observer/obj

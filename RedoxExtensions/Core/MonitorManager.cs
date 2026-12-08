@@ -11,7 +11,7 @@ public class MonitorManager : IDisposable
     private CharacterState _characterState;
     private CopyCatMaster _copyCatMaster;
     private FellowshipMonitor _fellowshipMonitor;
-    private WorldMonitor _worldMonitor;
+    private WorldRecorder _worldRecorder;
     private BankingTracker _bankingTracker;
     private RewardTracker _rewardTracker;
     private StuckDetector _stuckDetector;
@@ -25,7 +25,7 @@ public class MonitorManager : IDisposable
         this._characterState = new CharacterState(rtEventsFireCallbacks);
         this._copyCatMaster = new CopyCatMaster();
         this._fellowshipMonitor = new FellowshipMonitor();
-        this._worldMonitor = new WorldMonitor();
+        this._worldRecorder = new WorldRecorder();
         this._bankingTracker = new BankingTracker();
         this._rewardTracker = new RewardTracker();
         this._stuckDetector = new StuckDetector();
@@ -41,7 +41,7 @@ public class MonitorManager : IDisposable
 
     public FellowshipMonitor Fellowship => this._fellowshipMonitor;
 
-    public WorldMonitor WorldMonitor => this._worldMonitor;
+    public WorldRecorder WorldRecorder => this._worldRecorder;
 
     public BankingTracker Banking => this._bankingTracker;
 
@@ -71,6 +71,7 @@ public class MonitorManager : IDisposable
         this._scheduler.Dispose();
         this._metaChainWatcher.Dispose();
         this._sessionRecorder.Dispose();
+        this._worldRecorder.Dispose();
     }
 
     #endregion

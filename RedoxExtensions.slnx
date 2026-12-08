@@ -14,5 +14,6 @@
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="RedoxExtensions.AgentCli/RedoxExtensions.AgentCli.csproj" />
+    <Project Path="RedoxExtensions.Observer/RedoxExtensions.Observer.csproj" />
   </Folder>
 </Solution>

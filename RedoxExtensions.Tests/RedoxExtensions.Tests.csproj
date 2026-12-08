@@ -35,8 +35,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\RedoxExtensions.AgentCli\RedoxExtensions.AgentCli.csproj" />
     <ProjectReference Include="..\RedoxExtensions.Nav\RedoxExtensions.Nav.csproj" />
+    <ProjectReference Include="..\RedoxExtensions.Observer\RedoxExtensions.Observer.csproj" />
     <ProjectReference Include="..\RedoxExtensions.Wrapper\RedoxExtensions.Wrapper.csproj" />
     <ProjectReference Include="..\RedoxExtensions\RedoxExtensions.csproj" />
     <ProjectReference Include="..\RedoxLib\RedoxLib.csproj" />

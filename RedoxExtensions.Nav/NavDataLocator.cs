@@ -48,7 +48,13 @@ public sealed record NavDataLocation(
         foreach (var (key, value) in NavDataLocator.OverlayCounts(OverlayDir, Server))
             counts[key] = value;
 
-        return new JsonObject
+        // Only present when the World Observer has written something, so the shape is unchanged without it.
+        var observed = new JsonObject();
+        foreach (var (key, value) in NavDataLocator.OverlayObservedCounts(OverlayDir, Server))
+            if (value > 0)
+                observed[key] = value;
+
+        var json = new JsonObject
         {
             ["navDataDir"] = Dir,
             ["source"] = Source,
@@ -62,6 +68,9 @@ public sealed record NavDataLocation(
             ["overlayCounts"] = counts,
             ["warnings"] = new JsonArray(Warnings.Select(w => (JsonNode)w).ToArray()),
         };
+        if (observed.Count > 0)
+            json["overlayObserved"] = observed;
+        return json;
     }
 }
 
@@ -348,7 +357,15 @@ public static class NavDataLocator
         return null;
     }
 
-    internal static IEnumerable<KeyValuePair<string, int>> OverlayCounts(string? overlayDir, string server)
+    /// <summary>Entries per kind over the common and server layers, hand-written and World Observer files together.</summary>
+    internal static IEnumerable<KeyValuePair<string, int>> OverlayCounts(string? overlayDir, string server) =>
+        CountOverlay(overlayDir, server, observedOnly: false);
+
+    /// <summary>The part of <see cref="OverlayCounts"/> that comes from the World Observer's <c>*.observed.json</c> files.</summary>
+    internal static IEnumerable<KeyValuePair<string, int>> OverlayObservedCounts(string? overlayDir, string server) =>
+        CountOverlay(overlayDir, server, observedOnly: true);
+
+    private static IEnumerable<KeyValuePair<string, int>> CountOverlay(string? overlayDir, string server, bool observedOnly)
     {
         var counts = OverlayKinds.ToDictionary(k => k, _ => 0);
         if (overlayDir != null)
@@ -361,17 +378,20 @@ public static class NavDataLocator
                              ("atlas", "recalls"), ("atlas", "townnet"), ("atlas", "teleports"),
                          })
                 {
-                    var path = Path.Combine(overlayDir, layer, sub, key + ".json");
-                    if (!File.Exists(path))
-                        continue;
-                    try
+                    foreach (var file in observedOnly ? new[] { key + ".observed" } : new[] { key, key + ".observed" })
                     {
-                        var node = JsonNode.Parse(File.ReadAllText(path));
-                        var items = node?["entries"] as JsonArray ?? node?["ops"] as JsonArray;
-                        counts[key] += items?.Count ?? 0;
-                    }
-                    catch (Exception e) when (e is IOException or JsonException)
-                    {
+                        var path = Path.Combine(overlayDir, layer, sub, file + ".json");
+                        if (!File.Exists(path))
+                            continue;
+                        try
+                        {
+                            var node = JsonNode.Parse(File.ReadAllText(path));
+                            var items = node?["entries"] as JsonArray ?? node?["ops"] as JsonArray;
+                            counts[key] += items?.Count ?? 0;
+                        }
+                        catch (Exception e) when (e is IOException or JsonException)
+                        {
+                        }
                     }
                 }
             }

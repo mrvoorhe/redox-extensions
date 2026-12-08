@@ -241,6 +241,37 @@ public class CliTests
     }
 
     [Test]
+    public void WorldRecSendsTheActionAndDefaultsToStatus()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var actions = new List<string>();
+        bridge.Handlers.Register("worldrec", request =>
+        {
+            actions.Add(MiniJson.GetString(request, "action"));
+            return new Dictionary<string, object> { ["enabled"] = true, ["sightings"] = 3 };
+        });
+
+        var (exit, output, error) = this.Run("worldrec");
+        Assert.That(exit, Is.EqualTo(Cli.ExitOk), error);
+        Assert.That(JsonNode.Parse(output)["sightings"].GetValue<int>(), Is.EqualTo(3));
+        Assert.That(this.Run("worldrec", "off").Exit, Is.EqualTo(Cli.ExitOk));
+        Assert.That(this.Run("worldrec", "ON").Exit, Is.EqualTo(Cli.ExitOk));
+
+        Assert.That(actions, Is.EqualTo(new[] { "status", "off", "on" }));
+    }
+
+    [Test]
+    public void WorldRecRejectsAnUnknownAction()
+    {
+        this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+
+        var (exit, _, error) = this.Run("worldrec", "maybe");
+
+        Assert.That(exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(error, Does.Contain("worldrec [status|on|off]"));
+    }
+
+    [Test]
     public void WorldSendsFiltersThatWorldQueryApplies()
     {
         var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadOnly);

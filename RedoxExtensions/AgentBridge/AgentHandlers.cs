@@ -19,6 +19,7 @@ internal static class AgentHandlers
     private const string MoveCmd = "move";
     private const string CharactersCmd = "characters";
     private const string KeyCmd = "key";
+    private const string WorldRecCmd = "worldrec";
 
     public static void Register()
     {
@@ -29,6 +30,7 @@ internal static class AgentHandlers
         AgentBridgeService.Handlers.Register(MoveCmd, Move);
         AgentBridgeService.Handlers.Register(CharactersCmd, Characters);
         AgentBridgeService.Handlers.Register(KeyCmd, Key);
+        AgentBridgeService.Handlers.Register(WorldRecCmd, WorldRec);
     }
 
     public static void Unregister()
@@ -40,7 +42,32 @@ internal static class AgentHandlers
         AgentBridgeService.Handlers.Unregister(MoveCmd);
         AgentBridgeService.Handlers.Unregister(CharactersCmd);
         AgentBridgeService.Handlers.Unregister(KeyCmd);
+        AgentBridgeService.Handlers.Unregister(WorldRecCmd);
         KeyInput.ReleaseAll();
+    }
+
+    /// <summary>
+    /// <c>"action": "status"|"on"|"off"</c> (default status).  on/off turn the World Recorder on or off for every
+    /// client on the machine (they write Global.json) and need write mode.  Returns the recorder's status.
+    /// </summary>
+    private static object WorldRec(IDictionary<string, object> request)
+    {
+        var action = (MiniJson.GetString(request, "action") ?? "status").ToLowerInvariant();
+        var recorder = REPlugin.Instance.MonitorManager.WorldRecorder;
+        switch (action)
+        {
+            case "status":
+                break;
+            case "on":
+            case "off":
+                RequireWriteMode();
+                recorder.SetEnabled(action == "on");
+                break;
+            default:
+                throw new ArgumentException($"Unknown worldrec action '{action}'.  Use status, on or off");
+        }
+
+        return recorder.GetStatus().ToDictionary();
     }
 
     private const int DefaultKeyHoldMs = 100;

@@ -8,9 +8,20 @@ using RynthCore.Plugin.RynthNav;
 namespace RedoxExtensions.Nav;
 
 public sealed record MapPortal(WorldPoint At, CellPos? Cell, string Name, WorldPoint? Destination,
-                               int MinLevel, int MaxLevel, string Layer, string? OpId);
+                               int MinLevel, int MaxLevel, string Layer, string? OpId,
+                               string? SpawnGroup = null, IReadOnlyList<string>? Tags = null)
+{
+    /// <summary>The record's cell as 8 hex digits, also when it has no x/y (<see cref="Cell"/> then stays null).</summary>
+    public string? CellId { get; init; }
+}
 
-public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellPos? Cell, string Layer, string? OpId);
+public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellPos? Cell, string Layer, string? OpId)
+{
+    /// <summary>The record's cell as 8 hex digits, also when it has no x/y (<see cref="Cell"/> then stays null).</summary>
+    public string? CellId { get; init; }
+
+    public string? Place { get; init; }
+}
 
 public sealed record MapRecall(int Spell, string Name, WorldPoint? At, CellPos? Cell, string Layer, string? OpId, JsonObject Record);
 
@@ -58,7 +69,7 @@ public sealed record ManualLink(string Id, IReadOnlyList<WorldPoint> Points, boo
 public sealed record OverlayArea(string Id, WorldPoint Center, double Radius, IReadOnlyList<string> Portals, string Layer);
 
 public sealed record OverlayLayerInfo(string Name, string Dir, bool Exists, IReadOnlyList<string> Files,
-                                      int Avoid, int Links, int NoMesh, int PortalAvoidOff, int AtlasOps);
+                                      int Avoid, int Links, int NoMesh, int PortalAvoidOff, int AtlasOps, int Observed = 0);
 
 internal sealed record AtlasOpFile(string Layer, string Kind, string File, IReadOnlyList<JsonObject> Ops);
 
@@ -91,7 +102,10 @@ public sealed class NavOverlay
                                     IEnumerable<OverlayArea>? noMesh = null, IEnumerable<OverlayArea>? portalAvoidOff = null) =>
         new(avoid, links, noMesh, portalAvoidOff, null, null, null);
 
-    public static NavOverlay Load(NavDataLocation loc, DateTime? nowUtc = null, double learnedMaxAgeDays = LearnedLayer.DefaultMaxAgeDays)
+    /// <param name="includeObserved">False leaves out the World Observer's own output (<c>*.observed.json</c> atlas and
+    /// geometry files) and the whole learned layer, so the Observer's analysis never treats its own files as evidence.</param>
+    public static NavOverlay Load(NavDataLocation loc, DateTime? nowUtc = null, double learnedMaxAgeDays = LearnedLayer.DefaultMaxAgeDays,
+                                  bool includeObserved = true)
     {
         var warnings = new List<string>();
         var avoid = new List<AvoidArea>();
@@ -104,15 +118,26 @@ public sealed class NavOverlay
 
         foreach (var layer in loc.Layers)
         {
+            if (!includeObserved && layer.Name == "learned")
+            {
+                infos.Add(new OverlayLayerInfo(layer.Name, layer.Dir, false, Array.Empty<string>(), 0, 0, 0, 0, 0));
+                continue;
+            }
+
             var exists = !string.IsNullOrEmpty(layer.Dir) && Directory.Exists(layer.Dir);
             var files = new List<string>();
-            var counts = new int[5];
+            var counts = new int[6];
             if (exists)
             {
                 var disables = new List<string>();
-                foreach (var name in new[] { "avoid", "links" })
+                // Hand-written files first, then the World Observer's: a hand-written id wins a duplicate.
+                foreach (var file in new[] { "avoid", "avoid.observed", "links", "links.observed" })
                 {
-                    var path = Path.Combine(layer.Dir, "geometry", name + ".json");
+                    var name = file.Split('.')[0];
+                    var observed = file.EndsWith(".observed", StringComparison.Ordinal);
+                    if (observed && !includeObserved)
+                        continue;
+                    var path = Path.Combine(layer.Dir, "geometry", file + ".json");
                     var root = ReadSchema(path, name, warnings);
                     if (root == null)
                         continue;
@@ -122,6 +147,9 @@ public sealed class NavOverlay
                         warnings.Add($"{path}: no entries list");
                         continue;
                     }
+
+                    if (observed)
+                        counts[5] += entries.Count;
 
                     foreach (var node in entries)
                     {
@@ -198,6 +226,8 @@ public sealed class NavOverlay
                     {
                         if (path.EndsWith(".proposed.json", StringComparison.OrdinalIgnoreCase))
                             continue;
+                        if (!includeObserved && path.EndsWith(".observed.json", StringComparison.OrdinalIgnoreCase))
+                            continue;
                         var root = ReadSchema(path, null, warnings);
                         if (root == null)
                             continue;
@@ -232,11 +262,13 @@ public sealed class NavOverlay
                         atlas.Add(new AtlasOpFile(layer.Name, kind, path, ops));
                         files.Add(Path.GetRelativePath(layer.Dir, path).Replace('\\', '/'));
                         counts[4] += ops.Count;
+                        if (path.EndsWith(".observed.json", StringComparison.OrdinalIgnoreCase))
+                            counts[5] += ops.Count;
                     }
                 }
             }
 
-            infos.Add(new OverlayLayerInfo(layer.Name, layer.Dir, exists, files, 0, 0, 0, 0, counts[4]));
+            infos.Add(new OverlayLayerInfo(layer.Name, layer.Dir, exists, files, 0, 0, 0, 0, counts[4], counts[5]));
         }
 
         for (var i = 0; i < infos.Count; i++)
@@ -454,6 +486,14 @@ public sealed class NavAtlas
     public static NavAtlas Empty { get; } = new(Array.Empty<MapPortal>(), Array.Empty<MapLocation>(), Array.Empty<MapRecall>(),
         TownNetwork.Empty, Array.Empty<MapTeleport>(), Array.Empty<string>());
 
+    /// <summary>An atlas built from records, without any files (tests, and tools that compare against a hand-made world).</summary>
+    public static NavAtlas Create(IEnumerable<MapPortal>? portals = null, IEnumerable<MapLocation>? locations = null,
+                                  IEnumerable<MapRecall>? recalls = null, TownNetwork? townNet = null,
+                                  IEnumerable<MapTeleport>? teleports = null) =>
+        new((portals ?? Array.Empty<MapPortal>()).ToList(), (locations ?? Array.Empty<MapLocation>()).ToList(),
+            (recalls ?? Array.Empty<MapRecall>()).ToList(), townNet ?? TownNetwork.Empty,
+            (teleports ?? Array.Empty<MapTeleport>()).ToList(), Array.Empty<string>());
+
     public static NavAtlas Load(NavDataLocation loc, NavOverlay overlay)
     {
         var warnings = new List<string>();
@@ -531,11 +571,11 @@ public sealed class NavAtlas
         foreach (var l in atlas.Locations)
         {
             WorldPoint? at = l.OnMap ? WorldPoint.FromNav(l.Ew, l.Ns) : null;
-            locations.Add(new MapLocation(l.Name, l.Type, at, null, "base", null));
+            locations.Add(new MapLocation(l.Name, l.Type, at, null, "base", null) { CellId = l.Cell, Place = l.Place });
             if (at == null || !l.Type.Equals("Portal", StringComparison.Ordinal))
                 continue;
             WorldPoint? destination = l.HasDest && l.DestOnMap ? WorldPoint.FromNav(l.DestEw, l.DestNs) : null;
-            portals.Add(new MapPortal(at.Value, null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null));
+            portals.Add(new MapPortal(at.Value, null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null) { CellId = l.Cell });
         }
 
         return (portals, locations);
@@ -651,7 +691,10 @@ internal static class AtlasMerge
             var cell = CellOf(r);
             var dest = r["dest"] is JsonObject d && TryWorld(d, out var dx, out var dy) ? new WorldPoint(dx, dy) : (WorldPoint?)null;
             portals.Add(new MapPortal(new WorldPoint(wx, wy, cell?.Z ?? double.NaN), cell, NavOverlay.Str(r["name"]) ?? "", dest,
-                (int)(NavOverlay.Num(r["minLevel"]) ?? 0), (int)(NavOverlay.Num(r["maxLevel"]) ?? 0), LayerOf(r), NavOverlay.Str(r["_op"])));
+                (int)(NavOverlay.Num(r["minLevel"]) ?? 0), (int)(NavOverlay.Num(r["maxLevel"]) ?? 0), LayerOf(r), NavOverlay.Str(r["_op"]),
+                NavOverlay.Str(r["spawnGroup"]),
+                r["tags"] is JsonArray tags ? tags.Select(t => NavOverlay.Str(t) ?? "").Where(t => t.Length > 0).ToList() : null)
+            { CellId = NavOverlay.Str(r["cell"]) });
         }
 
         return portals;
@@ -659,7 +702,8 @@ internal static class AtlasMerge
 
     public static List<MapLocation> ToLocations(List<JsonObject> recs) =>
         recs.Select(r => new MapLocation(NavOverlay.Str(r["name"]) ?? "", NavOverlay.Str(r["type"]) ?? "",
-            OnMap(r) ? WorldOf(r) : null, CellOf(r), LayerOf(r), NavOverlay.Str(r["_op"]))).ToList();
+            OnMap(r) ? WorldOf(r) : null, CellOf(r), LayerOf(r), NavOverlay.Str(r["_op"]))
+        { CellId = NavOverlay.Str(r["cell"]), Place = NavOverlay.Str(r["place"]) }).ToList();
 
     private static bool OnMap(JsonObject r) => r["_onmap"] is not JsonValue v || !v.TryGetValue<bool>(out var on) || on;
 
@@ -915,6 +959,9 @@ internal static class AtlasMerge
         }
 
         var e = (JsonObject)entry.DeepClone();
+        foreach (var k in new[] { "spawnGroup", "tags" })
+            if (e[k] == null && op[k] != null)
+                e[k] = op[k]!.DeepClone();
         var conf = NavOverlay.Str(op["confidence"]) ?? "manual";
         foreach (var r in recs.ToList())
         {

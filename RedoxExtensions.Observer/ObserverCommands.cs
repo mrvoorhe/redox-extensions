@@ -1,0 +1,459 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using RedoxExtensions.Observer.Publishing;
+
+namespace RedoxExtensions.Observer;
+
+public static class ObserverCommands
+{
+    public const int Ok = 0, Error = 1, Usage = 2, Busy = 3;
+
+    private static void Log(string message) => ObserverLog.Write(message);
+
+    /// <summary>Commands that write need a mono root given by --mono-root or REDOX_MONO_ROOT, never one found by
+    /// walking up from the exe folder (a build or test output folder inside a repo would publish into that repo).</summary>
+    private static bool WriteRootOk(ObserverOptions o)
+    {
+        if (string.IsNullOrEmpty(o.MonoRoot) || o.MonoRootExplicit) return true;
+        Console.Error.WriteLine($"error: {o.Command} writes, so the mono repo root must be given with --mono-root or REDOX_MONO_ROOT " +
+                                $"(the folder found by walking up, {o.MonoRoot}, is only used for reading)");
+        return false;
+    }
+
+    private static string? LogFile(ObserverOptions o) =>
+        string.IsNullOrEmpty(o.MonoRoot) || !o.MonoRootExplicit ? null : new OverlayLayout(o.MonoRoot, o.Server ?? "ilt").LogPath;
+
+    /// <summary>Tries to take the single-instance mutex without waiting.  An abandoned mutex counts as owned.</summary>
+    public static Mutex? TryAcquire(string name)
+    {
+        var mutex = new Mutex(true, name, out var created);
+        if (created) return mutex;
+        try
+        {
+            if (mutex.WaitOne(0)) return mutex;
+        }
+        catch (AbandonedMutexException)
+        {
+            return mutex;
+        }
+
+        mutex.Dispose();
+        return null;
+    }
+
+    private static void Release(Mutex mutex)
+    {
+        try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
+        mutex.Dispose();
+    }
+
+    private static bool NeedPaths(ObserverOptions o)
+    {
+        if (string.IsNullOrEmpty(o.SpoolDir) || string.IsNullOrEmpty(o.DbPath))
+        {
+            Console.Error.WriteLine("error: no spool or db path (give --spool and --db, or --mono-root)");
+            return false;
+        }
+
+        return true;
+    }
+
+    // ---------------------------------------------------------------- run
+
+    public static int Run(ObserverOptions o, ObserverServices services)
+    {
+        var mutex = TryAcquire(o.MutexName);
+        if (mutex == null)
+            return Ok; // another Observer runs: exit before touching the DB or the spool
+        try
+        {
+            if (!NeedPaths(o) || !WriteRootOk(o)) return Error;
+            var previous = ObserverLog.Configure(LogFile(o));
+            try { return RunOwned(o, services); }
+            finally { ObserverLog.Configure(previous); }
+        }
+        finally
+        {
+            Release(mutex);
+        }
+    }
+
+    private static int RunOwned(ObserverOptions o, ObserverServices services)
+    {
+        Directory.CreateDirectory(o.SpoolDir!);
+        using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, o.StopEventName);
+        stop.Reset(); // a signal left over from an earlier run must not end this one
+
+        using var db = ObserverDb.OpenWrite(o.DbPath!, out var rebuilt);
+        if (rebuilt) Log("schema changed: database rebuilt from the spool");
+        var ingestor = new Ingestor(db, o.SpoolDir!);
+
+        using var changed = new AutoResetEvent(true);
+        using var watcher = new FileSystemWatcher(o.SpoolDir!) { IncludeSubdirectories = false, EnableRaisingEvents = false };
+        watcher.Changed += (_, _) => changed.Set();
+        watcher.Created += (_, _) => changed.Set();
+        watcher.Renamed += (_, _) => changed.Set();
+        try { watcher.EnableRaisingEvents = true; }
+        catch (Exception e) when (e is IOException or ArgumentException) { Log($"watcher unavailable, polling only: {e.Message}"); }
+
+        var debounce = TimeSpan.FromMilliseconds(o.DebounceMs);
+        var idle = TimeSpan.FromMinutes(o.IdleMinutes);
+        var poll = TimeSpan.FromSeconds(o.PollSeconds);
+        var lastClient = DateTime.UtcNow;
+        var lastChange = DateTime.UtcNow;
+        var dirty = false;
+        Log($"observer running: spool {o.SpoolDir}, db {o.DbPath}, " +
+            (string.IsNullOrEmpty(o.MonoRoot) ? "no mono repo root: publishing is off" : $"publishing to {o.MonoRoot} (server {o.Server}, autocommit {(o.AutoCommit ? "on" : "off")})"));
+        if (ObserverMeta.NeedsAnalysisFlag(db))
+        {
+            dirty = true; // an earlier run ingested lines it never got to analyse
+            Log("the previous run left data unanalysed: analysing after the debounce");
+        }
+
+        while (true)
+        {
+            var result = ingestor.IngestAll(false);
+            foreach (var err in result.Errors) Log($"ingest error: {err}");
+            if (result.Records + result.SkippedUnknown + result.SkippedMalformed > 0)
+            {
+                dirty = true;
+                lastChange = DateTime.UtcNow;
+                ObserverMeta.SetNeedsAnalysis(db, true);
+                Log($"ingested {result.Records} records ({result.SkippedUnknown} unknown, {result.SkippedMalformed} malformed skipped)");
+            }
+
+            foreach (var name in Archiver.Run(db, o.SpoolDir!, services.Today()))
+                Log($"archived {name}");
+
+            var clientAlive = ClientRunning(o.ClientProcess);
+            var now = DateTime.UtcNow;
+            if (clientAlive) lastClient = now;
+
+            if (dirty && now - lastChange >= debounce)
+            {
+                CallHooks(services, new ObserverContext(o, db, false));
+                dirty = false;
+            }
+
+            if (!clientAlive && now - lastClient >= idle && result.Failed == 0)
+            {
+                Log("no client running and the spool is fully read: final pass, exiting");
+                CallHooks(services, new ObserverContext(o, db, true));
+                return Ok;
+            }
+
+            var wait = poll;
+            if (dirty) wait = Min(wait, debounce - (now - lastChange));
+            if (!clientAlive) wait = Min(wait, idle - (now - lastClient));
+            if (wait < TimeSpan.FromMilliseconds(5)) wait = TimeSpan.FromMilliseconds(5);
+
+            if (WaitHandle.WaitAny(new WaitHandle[] { stop, changed }, wait) == 0)
+            {
+                Log("stop requested, exiting");
+                return Ok;
+            }
+        }
+    }
+
+    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
+
+    private static bool ClientRunning(string name)
+    {
+        var procs = Process.GetProcessesByName(name);
+        try { return procs.Length > 0; }
+        finally { foreach (var p in procs) p.Dispose(); }
+    }
+
+    private static void CallHooks(ObserverServices services, ObserverContext context)
+    {
+        try
+        {
+            services.Analysis.Run(context);
+            services.Publisher.Publish(context);
+        }
+        catch (Exception e)
+        {
+            Log($"analysis/publish failed: {e.Message}");
+        }
+    }
+
+    // ---------------------------------------------------------------- stop
+
+    public static int Stop(ObserverOptions o)
+    {
+        if (!Mutex.TryOpenExisting(o.MutexName, out var running))
+        {
+            Console.Out.WriteLine("no Observer running");
+            return Ok;
+        }
+
+        running.Dispose();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var signalled = false;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!signalled && EventWaitHandle.TryOpenExisting(o.StopEventName, out var ev))
+            {
+                using (ev) ev.Set();
+                signalled = true;
+            }
+
+            if (MutexFree(o.MutexName))
+            {
+                Console.Out.WriteLine("Observer stopped");
+                return Ok;
+            }
+
+            Thread.Sleep(100);
+        }
+
+        Console.Error.WriteLine("error: the Observer did not exit within 30 s");
+        return Error;
+    }
+
+    private static bool MutexFree(string name)
+    {
+        if (!Mutex.TryOpenExisting(name, out var m)) return true;
+        using (m)
+        {
+            try
+            {
+                if (!m.WaitOne(50)) return false;
+            }
+            catch (AbandonedMutexException) { }
+
+            m.ReleaseMutex();
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- rebuild
+
+    public static int Rebuild(ObserverOptions o)
+    {
+        var mutex = TryAcquire(o.MutexName);
+        if (mutex == null)
+        {
+            Console.Error.WriteLine("another Observer is running (stop it first); rebuild needs the mutex");
+            return Busy;
+        }
+
+        try
+        {
+            if (!NeedPaths(o) || !WriteRootOk(o)) return Error;
+            using var db = ObserverDb.OpenWrite(o.DbPath!, out _);
+            ObserverDb.Reset(db);
+            var result = new Ingestor(db, o.SpoolDir!).IngestAll(true);
+            foreach (var err in result.Errors) Console.Error.WriteLine($"ingest error: {err}");
+            Console.Out.WriteLine($"rebuilt: {result.Records} records from {result.FilesTouched} files " +
+                                  $"({result.SkippedUnknown} unknown, {result.SkippedMalformed} malformed skipped)");
+            return result.Failed == 0 ? Ok : Error;
+        }
+        finally
+        {
+            Release(mutex);
+        }
+    }
+
+    // ---------------------------------------------------------------- analyse, publish, explain
+
+    /// <summary>`analyse`: one analysis pass.  A dry run only reads, so it needs no mutex; a real pass writes the
+    /// database, so it does.</summary>
+    public static int Analyse(ObserverOptions o, ObserverServices services)
+    {
+        if (!NeedPaths(o)) return Error;
+        if (o.DryRun) return services.Analyse(o, Console.Out, true);
+        if (!WriteRootOk(o)) return Error;
+        var mutex = TryAcquire(o.MutexName);
+        if (mutex == null)
+        {
+            Console.Error.WriteLine("another Observer is running; analyse needs the mutex (use --dry-run to look)");
+            return Busy;
+        }
+
+        try { return services.Analyse(o, Console.Out, false); }
+        finally { Release(mutex); }
+    }
+
+    public static int Explain(ObserverOptions o, ObserverServices services)
+    {
+        if (!NeedPaths(o)) return Error;
+        if (o.Positionals.Count != 1) throw new UsageException("explain <id|name>");
+        return services.Explain(o, o.Positionals[0], Console.Out);
+    }
+
+    /// <summary>`publish [--no-commit]`: analyse, write the files and commit now, whatever the daily timer says.</summary>
+    public static int Publish(ObserverOptions o, ObserverServices services)
+    {
+        var mutex = TryAcquire(o.MutexName);
+        if (mutex == null)
+        {
+            Console.Error.WriteLine("another Observer is running (stop it first); publish needs the mutex");
+            return Busy;
+        }
+
+        var previous = ObserverLog.Configure(LogFile(o));
+        try
+        {
+            if (!NeedPaths(o) || !WriteRootOk(o)) return Error;
+            if (string.IsNullOrEmpty(o.MonoRoot))
+            {
+                Console.Error.WriteLine("error: no mono repo root (give --mono-root or set REDOX_MONO_ROOT)");
+                return Error;
+            }
+
+            using var db = ObserverDb.OpenWrite(o.DbPath!, out _);
+            var plan = services.BuildPlan(o, db, services.NowUtc());
+            var publisher = services.Publisher as OverlayPublisher ?? new OverlayPublisher(services);
+            var outcome = publisher.Apply(o, db, plan, o.NoCommit ? CommitMode.Never : CommitMode.Now);
+            if (!outcome.LintFailed) ObserverMeta.SetNeedsAnalysis(db, false);
+            OverlayPublisher.LogOutcome(outcome);
+            Console.Out.WriteLine(outcome.Written.Count + outcome.Deleted.Count == 0
+                ? "no observed file changed"
+                : $"wrote {string.Join(", ", outcome.Written)}" + (outcome.Deleted.Count > 0 ? $"; deleted {string.Join(", ", outcome.Deleted)}" : ""));
+            if (outcome.Ignored.Count > 0) Console.Out.WriteLine($"ignored {outcome.Ignored.Count} items");
+            foreach (var e in outcome.Errors) Console.Error.WriteLine($"lint: {e}");
+            Console.Out.WriteLine(outcome.Committed ? $"committed: {outcome.CommitMessage}" : $"not committed: {outcome.CommitNote}");
+            return outcome.LintFailed ? Error : Ok;
+        }
+        finally
+        {
+            ObserverLog.Configure(previous);
+            Release(mutex);
+        }
+    }
+
+    // ---------------------------------------------------------------- status
+
+    public static int Status(ObserverOptions o, TextWriter output)
+    {
+        if (string.IsNullOrEmpty(o.SpoolDir) || string.IsNullOrEmpty(o.DbPath))
+        {
+            Console.Error.WriteLine("error: no spool or db path (give --spool and --db, or --mono-root)");
+            return Error;
+        }
+
+        var running = Mutex.TryOpenExisting(o.MutexName, out var m);
+        m?.Dispose();
+        output.WriteLine($"running: {(running ? "yes" : "no")}");
+        output.WriteLine($"spool: {o.SpoolDir}");
+        output.WriteLine($"db: {o.DbPath}");
+
+        var progress = new Dictionary<string, (long Offset, long Lines, long SkU, long SkM, bool Archived)>();
+        SqliteConnection? db = null;
+        try
+        {
+            if (!File.Exists(o.DbPath))
+            {
+                output.WriteLine("database: none yet");
+            }
+            else
+            {
+                db = ObserverDb.OpenRead(o.DbPath);
+                var version = ObserverDb.UserVersion(db);
+                if (version != ObserverDb.SchemaVersion)
+                {
+                    output.WriteLine($"database: schema {version}, this build needs {ObserverDb.SchemaVersion} (run or rebuild will recreate it)");
+                    db.Dispose();
+                    db = null;
+                }
+            }
+
+            if (db != null)
+            {
+                using var c = db.CreateCommand();
+                c.CommandText = "SELECT name, byte_offset, lines, skipped_unknown, skipped_malformed, archived FROM spool_progress";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                    progress[r.GetString(0)] = (r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5) != 0);
+            }
+
+            var files = Ingestor.Enumerate(o.SpoolDir, true);
+            output.WriteLine($"spool files: {files.Count(f => !f.Gz)} live, {files.Count(f => f.Gz)} archived");
+            foreach (var f in files)
+            {
+                long size;
+                try { size = f.Gz ? -1 : new FileInfo(f.Path).Length; }
+                catch (IOException) { size = -1; }
+                progress.TryGetValue(f.Key, out var p);
+                var known = progress.ContainsKey(f.Key);
+                var state = f.Gz ? "archived" : !known ? "new" : p.Offset >= size ? "read" : $"pending {size - p.Offset} bytes";
+                output.WriteLine($"  {f.Key}: {state}" + (known ? $", offset {p.Offset}, {p.Lines} records, skipped {p.SkU} unknown {p.SkM} malformed" : ""));
+            }
+
+            if (db == null) return Ok;
+
+            foreach (var t in new[] { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event", "entity", "verdict" })
+                output.WriteLine($"{t}: {ObserverDb.Count(db, t)}");
+            output.WriteLine($"skipped unknown: {progress.Values.Sum(p => p.SkU)}");
+            output.WriteLine($"skipped malformed: {progress.Values.Sum(p => p.SkM)}");
+            output.WriteLine($"last ingest: {ObserverDb.Scalar(db, "SELECT value FROM meta WHERE key='last_ingest'") ?? "never"}");
+            output.WriteLine($"last file write: {ObserverMeta.Get(db, ObserverMeta.LastWrite) ?? "never"}");
+            output.WriteLine($"needs analysis: {(ObserverMeta.NeedsAnalysisFlag(db) ? "yes" : "no")}");
+            output.WriteLine($"last commit: {LastCommitText(o, db)}");
+            using (var vc = db.CreateCommand())
+            {
+                vc.CommandText = "SELECT code, COUNT(*) FROM verdict GROUP BY code ORDER BY code";
+                using var vr = vc.ExecuteReader();
+                var parts = new List<string>();
+                while (vr.Read()) parts.Add($"{vr.GetString(0)} {vr.GetInt64(1)}");
+                output.WriteLine($"verdicts: {(parts.Count == 0 ? "none" : string.Join(", ", parts))}");
+            }
+            return Ok;
+        }
+        finally
+        {
+            db?.Dispose();
+        }
+    }
+
+    private static string LastCommitText(ObserverOptions o, SqliteConnection db)
+    {
+        if (!string.IsNullOrEmpty(o.MonoRoot))
+        {
+            var git = new GitRepo(o.MonoRoot);
+            if (git.IsRepo())
+            {
+                var t = git.LastCommitWith("observer:");
+                return t == null ? "never" : t.Value.ToString("u");
+            }
+        }
+
+        return ObserverMeta.Get(db, ObserverMeta.LastCommit) ?? "never";
+    }
+
+    // ---------------------------------------------------------------- set-monoroot (deploy helper)
+
+    /// <summary>Writes observer.monoRoot into a Global.json, keeping every other key.</summary>
+    public static int SetMonoRoot(string file, string dir)
+    {
+        JsonObject root;
+        try
+        {
+            root = File.Exists(file) ? (JsonNode.Parse(File.ReadAllText(file)) as JsonObject ?? new JsonObject()) : new JsonObject();
+        }
+        catch (JsonException e)
+        {
+            Console.Error.WriteLine($"error: {file} is not valid JSON: {e.Message}");
+            return Error;
+        }
+
+        if (root["observer"] is not JsonObject observer)
+        {
+            observer = new JsonObject();
+            root["observer"] = observer;
+        }
+
+        observer["monoRoot"] = dir;
+        var parent = Path.GetDirectoryName(Path.GetFullPath(file));
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        var tmp = file + ".tmp";
+        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        File.Move(tmp, file, true);
+        Console.Out.WriteLine($"observer.monoRoot = {dir}");
+        return Ok;
+    }
+}

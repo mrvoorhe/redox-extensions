@@ -1,0 +1,17 @@
+{"v":1,"type":"session","t":"2026-12-01T18:00:00.000Z","event":"start","recorder":"1.0.0","pid":4242,"server":"InfiniteLeaftide"}
+{"v":1,"type":"session","t":"2026-12-01T18:00:01.000Z","event":"login","recorder":"1.0.0","pid":4242,"server":"InfiniteLeaftide"}
+{"v":1,"type":"useItem","t":"2026-12-01T18:00:10.000Z","id":-256000000,"wcid":5678,"name":"Town Network Sending Gem"}
+{"v":1,"type":"visit","t":"2026-12-01T18:00:11.000Z","lb":"A9B4","indoor":false,"enter":"2026-12-01T18:00:01.000Z","leave":"2026-12-01T18:00:11.000Z","cells":[],"grid":[[1,2]]}
+{"v":1,"type":"portal","t":"2026-12-01T18:00:16.000Z","enter":"2026-12-01T18:00:11.000Z","exit":"2026-12-01T18:00:15.000Z","settled":true,"from":{"cell":"A9B40019","x":40.00,"y":50.00,"z":42.00},"to":{"cell":"00070145","x":70.00,"y":-80.00,"z":0.01},"via":{"type":"useItem","t":"2026-12-01T18:00:10.000Z","id":-256000000,"wcid":5678,"name":"Town Network Sending Gem"}}
+{"v":1,"type":"sight","t":"2026-12-01T18:00:16.500Z","id":1879048193,"wcid":40001,"name":"Shoushi Portal","class":"Portal","at":{"cell":"00070140","x":-101.66,"y":-97.09,"z":0.00},"heading":90.00}
+{"v":1,"type":"use","t":"2026-12-01T18:00:30.000Z","id":1879048193,"wcid":40001,"name":"Shoushi Portal","class":"Portal","at":{"cell":"00070140","x":-101.66,"y":-97.09,"z":0.00}}
+{"v":1,"type":"visit","t":"2026-12-01T18:00:31.000Z","lb":"0007","indoor":true,"enter":"2026-12-01T18:00:16.000Z","leave":"2026-12-01T18:00:31.000Z","cells":["00070140","00070145"],"grid":[]}
+{"v":1,"type":"portal","t":"2026-12-01T18:00:36.000Z","enter":"2026-12-01T18:00:31.000Z","exit":"2026-12-01T18:00:35.000Z","settled":true,"from":{"cell":"00070140","x":-100.50,"y":-97.00,"z":0.00},"to":{"cell":"DA55001D","x":76.40,"y":107.20,"z":20.00},"via":{"type":"use","t":"2026-12-01T18:00:30.000Z","id":1879048193,"wcid":40001,"name":"Shoushi Portal","class":"Portal","at":{"cell":"00070140","x":-101.66,"y":-97.09,"z":0.00}}}
+{"v":1,"type":"sight","t":"2026-12-01T18:00:37.000Z","id":1879048200,"wcid":40002,"name":"Infinite Leaftide Buffer","class":"Npc","at":{"cell":"DA55001D","x":83.80,"y":106.30,"z":20.00},"heading":180.00}
+{"v":1,"type":"sight","t":"2026-12-01T18:00:37.100Z","id":1879048201,"wcid":40003,"name":"Overseer Oliver","class":"Npc","at":{"cell":"DA55001D","x":82.20,"y":105.80,"z":20.00},"heading":180.00}
+{"v":1,"type":"cast","t":"2026-12-01T18:01:30.000Z","spell":1635,"spellName":"Lifestone Recall","target":0}
+{"v":1,"type":"visit","t":"2026-12-01T18:01:36.000Z","lb":"DA55","indoor":false,"enter":"2026-12-01T18:00:36.000Z","leave":null,"cells":[],"grid":[[3,4]]}
+{"v":1,"type":"visit","t":"2026-12-01T18:01:40.000Z","lb":"DA55","indoor":false,"enter":"2026-12-01T18:00:36.000Z","leave":"2026-12-01T18:01:40.000Z","cells":[],"grid":[[3,4],[3,5]]}
+{"v":1,"type":"portal","t":"2026-12-01T18:01:46.000Z","enter":"2026-12-01T18:01:40.000Z","exit":"2026-12-01T18:01:45.000Z","settled":true,"from":{"cell":"DA55001D","x":80.00,"y":120.00,"z":20.00},"to":{"cell":"DA550020","x":90.00,"y":180.00,"z":20.00},"via":{"type":"cast","t":"2026-12-01T18:01:30.000Z","spell":1635,"spellName":"Lifestone Recall","target":0}}
+{"v":1,"type":"session","t":"2026-12-01T18:02:00.000Z","event":"logout","recorder":"1.0.0","pid":4242,"server":"InfiniteLeaftide"}
+{"v":1,"type":"sight","t":"2026-12-01T18:02:01.000Z","id":1879048202,"wcid":40004,"name":"Broken Li

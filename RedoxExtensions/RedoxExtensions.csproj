@@ -39,6 +39,7 @@
     <Reference Include="utank2-i">
       <HintPath>..\External\Virindi\utank2-i.dll</HintPath>
     </Reference>
+    <Reference Include="System.Management" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>

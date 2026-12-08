@@ -106,6 +106,8 @@ public partial class Cli
           net [off] [--server <types>] [--client <types>]
                                        Show or set which network messages are journaled as "net" events.  Types
                                        are hex (F7B0 game events, F7B1 game actions) or "all".  Resets on reload.
+          worldrec [status|on|off]     World Recorder: show it (default), or turn recording on or off for every
+                                       client on the machine (on/off need rw).  Docs: Feature-WorldRecorder.md
           exec <text> [--wait <regex>] [--kinds <k1,k2>]
                                        Run a chat command as if typed, optionally wait for a matching event
           events [--since <seq>] [--kinds <k1,k2>] [--max <n>]
@@ -246,6 +248,7 @@ public partial class Cli
                 "inventory" => this.World(instance, parsed, "inventory"),
                 "object" => this.Object(instance, parsed),
                 "net" => this.Net(instance, parsed),
+                "worldrec" => this.WorldRec(instance, parsed),
                 "screenshot" => this.Screenshot(instance, parsed),
                 "move" => this.Move(instance, parsed),
                 "key" => this.Key(instance, parsed),
@@ -589,6 +592,18 @@ public partial class Cli
             this._err.WriteLine($"Screenshot of {instance.Character} (pid {instance.Pid}) failed: {e.Message}");
             return ExitFailed;
         }
+    }
+
+    private int WorldRec(BridgeInstance instance, Arguments parsed)
+    {
+        var action = parsed.Positionals.Count > 0 ? parsed.Positionals[0].ToLowerInvariant() : "status";
+        if (parsed.Positionals.Count > 1 || (action != "status" && action != "on" && action != "off"))
+        {
+            this._err.WriteLine("Use: rectl worldrec [status|on|off]");
+            return ExitUsage;
+        }
+
+        return this.Simple(instance, "worldrec", new Dictionary<string, JsonNode> { ["action"] = action });
     }
 
     private int Net(BridgeInstance instance, Arguments parsed)
