@@ -41,6 +41,16 @@ public class PlaceSearchTests
     }
 
     [Test]
+    public void ApostrophesHyphensAndSpacesDontCount()
+    {
+        Assert.That(PlaceSearch.Find(World, "rexfords town").Single().Exact, Is.True, "no apostrophe in the query");
+        Assert.That(PlaceSearch.Find(World, "Rex'ford's-Town").Single().Exact, Is.True, "extra punctuation in the query");
+        Assert.That(PlaceSearch.Find(World, "oitongye").Count, Is.EqualTo(2));
+        Assert.That(PlaceSearch.Resolve(World, "wexleythesmith").Name, Is.EqualTo("Wexley the Smith"));
+        Assert.That(PlaceSearch.Find(World, "'- "), Is.Empty, "a query with no letters matches nothing");
+    }
+
+    [Test]
     public void NearOrdersByDistance()
     {
         var found = PlaceSearch.Find(World, "guard", near: new WorldPoint(1490, 1490));

@@ -144,7 +144,7 @@ public partial class Cli
                                        partial or there is none, 3 if there is no NavData.
           nav find <name> [--type NPC|Vendor|Portal|Town|...] [--near <ew>,<ns>] [--wait <s>] [--limit <n>]
                                        Places in the merged Atlas (every layer, observed files included) whose
-                                       name contains <name> (case and surrounding spaces ignored): position,
+                                       name contains <name> (case, spaces, apostrophes, hyphens ignored): position,
                                        cell, layer, confidence, last seen, object id (guid) and the go to args.
                                        --wait reloads until a match shows up.  Exit 1 if none.
           nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--fresh] [--format json|walkto]

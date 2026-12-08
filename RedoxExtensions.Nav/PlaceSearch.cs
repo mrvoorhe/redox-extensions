@@ -23,8 +23,9 @@ public sealed class PlaceSearchException : Exception
 
 /// <summary>
 /// Finds places by name in the merged Atlas (every layer: base, common, server, observed), for <c>rectl nav find</c> and
-/// the <c>place:&lt;name&gt;</c> point form (Plan-WorldObserver §7.2).  Names compare case-insensitively with surrounding
-/// and repeated spaces ignored, because game names can end in a space (<c>"Oi-Tong Ye "</c>).
+/// the <c>place:&lt;name&gt;</c> point form (Plan-WorldObserver §7.2).  Names compare on their letters and digits only,
+/// case-insensitively: spaces (game names can end in one, <c>"Oi-Tong Ye "</c>), apostrophes and hyphens don't count, so
+/// "danbys outpost" finds "Danby's Outpost" and "qalaba'r" finds "Qalabar", as the Town Network meta's commands do.
 /// </summary>
 public static class PlaceSearch
 {
@@ -33,6 +34,9 @@ public static class PlaceSearch
 
     public static string Normalize(string name) => Regex.Replace(name ?? "", @"\s+", " ").Trim().ToLowerInvariant();
 
+    /// <summary>What names are compared on: lower-case letters and digits, nothing else.</summary>
+    public static string Key(string name) => new((name ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
     /// <summary>
     /// Every place whose name contains <paramref name="query"/>, exact names first, then nearest to <paramref name="near"/>,
     /// then by name.  <paramref name="type"/> filters on the Atlas type (NPC, Vendor, Portal, Town, ...), case-insensitive.
@@ -40,7 +44,7 @@ public static class PlaceSearch
     /// </summary>
     public static IReadOnlyList<PlaceMatch> Find(NavAtlas atlas, string query, string? type = null, WorldPoint? near = null)
     {
-        var q = Normalize(query);
+        var q = Key(query);
         if (q.Length == 0)
             return Array.Empty<PlaceMatch>();
         var list = new List<PlaceMatch>();
@@ -48,7 +52,7 @@ public static class PlaceSearch
         {
             if (type != null && !l.Type.Equals(type, StringComparison.OrdinalIgnoreCase))
                 continue;
-            var name = Normalize(l.Name);
+            var name = Key(l.Name);
             if (!name.Contains(q, StringComparison.Ordinal))
                 continue;
             if (PointOf(l) is not { } p)
@@ -76,7 +80,7 @@ public static class PlaceSearch
         var pool = all.Any(m => m.Exact) ? all.Where(m => m.Exact).ToList() : all.ToList();
         var distinct = new List<PlaceMatch>();
         foreach (var m in pool.OrderByDescending(m => m.Location.Cell != null))
-            if (!distinct.Any(d => Normalize(d.Name) == Normalize(m.Name) && d.Point.FlatDistanceTo(m.Point) <= SamePlaceMeters))
+            if (!distinct.Any(d => Key(d.Name) == Key(m.Name) && d.Point.FlatDistanceTo(m.Point) <= SamePlaceMeters))
                 distinct.Add(m);
         if (distinct.Count == 1)
             return distinct[0];
