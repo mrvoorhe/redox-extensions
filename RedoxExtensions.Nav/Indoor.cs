@@ -17,6 +17,20 @@ public interface IIndoorPlanner
 
     /// <summary>The building doorways to outdoors in a landblock: a point just inside and one just outside each.</summary>
     IReadOnlyList<(CellPos Inside, WorldPoint Outside)> OutdoorExits(ushort landblock);
+
+    /// <summary>The doorway whose centre is nearest <paramref name="p"/> (flat, within <paramref name="maxMeters"/>; with a
+    /// Z on both, within 2.5 m of height) in the cells of <paramref name="landblock"/>: a door object's position goes in,
+    /// the doorway it stands in comes out.  <paramref name="p"/> is in world coordinates, like the nav's ew/ns, so a
+    /// dungeon's cell-local coordinates are re-based by the landblock.  Null when none is near or there is no data.</summary>
+    DoorwayRef? DoorwayNear(ushort landblock, WorldPoint p, double maxMeters);
+}
+
+/// <summary>A doorway between two cells.  <see cref="Key"/> is what <see cref="IndoorOptions.BlockedDoorways"/> and
+/// <see cref="IndoorOptions.RememberedDoors"/> use; <see cref="Center"/> is the middle of its opening at floor height.</summary>
+public readonly record struct DoorwayRef(ulong Key, uint CellA, uint CellB, WorldPoint Center)
+{
+    /// <summary>The key of the doorway between two cells, in either order.</summary>
+    public static ulong KeyOf(uint a, uint b) => a < b ? ((ulong)a << 32) | b : ((ulong)b << 32) | a;
 }
 
 public sealed class IndoorOptions
@@ -27,6 +41,10 @@ public sealed class IndoorOptions
     public IReadOnlySet<ulong> BlockedDoorways { get; init; } = new HashSet<ulong>();
     public bool DensifyForVt { get; init; }
     public uint? GoalPortalToEnter { get; init; }
+
+    /// <summary>Doorways (<see cref="DoorwayRef.Key"/>) with a door the walker has seen, to the door's name: the plan puts a
+    /// <see cref="CornerKind.Door"/> corner 1.2 m before each it crosses (Plan-IndoorPathing 5.3 step 8, 5.6).</summary>
+    public IReadOnlyDictionary<ulong, string> RememberedDoors { get; init; } = new Dictionary<ulong, string>();
 }
 
 public readonly record struct KeepOut(CellPos Center, double Radius, string Reason, uint? ObjectId);

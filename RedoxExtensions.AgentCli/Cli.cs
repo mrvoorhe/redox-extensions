@@ -80,7 +80,7 @@ public partial class Cli
                                        with "stuck" if it moves under 0.5 m in --stuck ms (default 3000) while
                                        running.  Stop VT first.  Needs rw.
           go to ... --mesh [--z <navz>] [--portals avoid|off|strict] [--into-portal] [--fallback straight|none]
-                           [--portal-use auto|first|never] [--allow-detour] [--wall <m>] [--replans <n>]
+                           [--portal-use auto|first|never] [--allow-detour] [--avoid-buildings] [--wall <m>] [--replans <n>]
                            [--obstacles Npc,Monster] [--doors on|off] [--plan-only] [--navdata <dir>]
                            [--goal-cell <hex>] [--ac <dats dir>]
                            [--overlay <dir>] [--server <name>] [--no-learned]
@@ -138,7 +138,7 @@ public partial class Cli
           metatimeout fallback <command>|--clear
                                        Set (or clear) the command run when a timed out meta can't be moved on
           nav path <ew> <ns> [<z>] <ew> <ns> [<z>] [--mode auto|direct|graph] [--portals off|avoid|strict]
-                   [--wall <m>] [--into-portal] [--no-guard] [--format json|walkto]
+                   [--wall <m>] [--into-portal] [--no-guard] [--avoid-buildings] [--format json|walkto]
                                        Plan a walk on the RynthNav navmesh (offline: no game needed).  z is VT
                                        units (meters/240).  Prints the corners as JSON.  Exit 1 if the path is
                                        partial or there is none, 3 if there is no NavData.
@@ -935,6 +935,7 @@ public partial class Cli
             ["--strict-lock"] = "strict-lock",
             ["--into-portal"] = "into-portal",
             ["--no-guard"] = "no-guard",
+            ["--avoid-buildings"] = "avoid-buildings",
             ["--no-avoid-portals"] = "no-avoid-portals",
             ["--allow-plan"] = "allow-plan",
             ["--json"] = "json",

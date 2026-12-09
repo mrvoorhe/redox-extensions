@@ -7,8 +7,8 @@ using RedoxExtensions.Nav;
 
 namespace RedoxExtensions.AgentCli;
 
-/// <summary>One object from the bridge's <c>world</c> command.</summary>
-internal sealed record WorldObject(string Name, string Class, WorldPoint At, double Distance);
+/// <summary>One object from the bridge's <c>world</c> command; <c>Id</c> is its object id (a number in the JSON), 0 when unknown.</summary>
+internal sealed record WorldObject(string Name, string Class, WorldPoint At, double Distance, uint Id = 0);
 
 /// <summary>Lists the objects around the character (<c>world --class ... --near N</c>).  The bridge in rectl, a fake in the tests.</summary>
 internal interface IWorldQuery

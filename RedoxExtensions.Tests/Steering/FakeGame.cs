@@ -24,13 +24,21 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
     public readonly record struct Wall(double X1, double Y1, double X2, double Y2);
 
     /// <summary>A portal: <c>WalkIn</c> teleports on entering the radius, <c>CanUse</c> on <c>/ub usel Name</c> from within <see cref="UseRange"/>.</summary>
-    public readonly record struct Portal(double X, double Y, double Radius, double ToX, double ToY, string Name = "Portal", bool WalkIn = true, bool CanUse = true);
+    public readonly record struct Portal(double X, double Y, double Radius, double ToX, double ToY, string Name = "Portal", bool WalkIn = true, bool CanUse = true, uint Id = 0);
 
     /// <summary>An NPC or monster (<c>Class</c> Npc or Monster); with a <c>BlockRadius</c> it is a disc the character can't enter.</summary>
     public readonly record struct Thing(string Name, string Class, double X, double Y, double BlockRadius = 0);
 
-    /// <summary>A door that is a wall until <c>/ub usel Door</c> from within 5 m.</summary>
-    public sealed record Door(double X, double Y, Wall Closes);
+    /// <summary>A door that is a wall until <c>/ub usel &lt;Name&gt;</c> from within 5 m; a use on an open door closes it again
+    /// (toggle), and with a <c>ResetMs</c> an open door closes by itself that long after it was opened (the real ones, ~30 s).
+    /// <c>Id</c> 0 gets one from its place in <see cref="Doors"/> (see <see cref="IdOf"/>).</summary>
+    public sealed record Door(double X, double Y, Wall Closes, string Name = "Door", uint Id = 0, int ResetMs = 0);
+
+    /// <summary>The id <c>world</c> shows for a door.</summary>
+    public uint IdOf(Door door) => door.Id != 0 ? door.Id : 0x7A000000u + (uint)(this.Doors.IndexOf(door) + 1);
+
+    /// <summary>The door is shut: its wall is in place.</summary>
+    public bool IsClosed(Door door) => this.Walls.Contains(door.Closes);
 
     /// <summary>How near the character must be for a use to reach a portal or door.</summary>
     public double UseRange { get; set; } = 12;
@@ -79,6 +87,9 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
 
     /// <summary>Every command sent through <see cref="Exec"/>.</summary>
     public List<string> Commands { get; } = new();
+
+    /// <summary>The names of the doors <see cref="Exec"/> was told to use, in order.</summary>
+    public List<string> Uses { get; } = new();
 
     /// <summary>Every <c>world</c> query: the classes and the distance.</summary>
     public List<(string Classes, double Near)> WorldQueries { get; } = new();
@@ -136,9 +147,9 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
         double Dist(double x, double y) => Math.Sqrt(Math.Pow(x - this.X, 2) + Math.Pow(y - this.Y, 2));
         var all = new List<WorldObject>();
         if (Wanted("Portal"))
-            all.AddRange(this.Portals.Select(p => new WorldObject(p.Name, "Portal", new WorldPoint(p.X, p.Y), Dist(p.X, p.Y))));
+            all.AddRange(this.Portals.Select(p => new WorldObject(p.Name, "Portal", new WorldPoint(p.X, p.Y), Dist(p.X, p.Y), p.Id)));
         if (Wanted("Door"))
-            all.AddRange(this.Doors.Where(d => this.Walls.Contains(d.Closes)).Select(d => new WorldObject("Door", "Door", new WorldPoint(d.X, d.Y), Dist(d.X, d.Y))));
+            all.AddRange(this.Doors.Select(d => new WorldObject(d.Name, "Door", new WorldPoint(d.X, d.Y), Dist(d.X, d.Y), this.IdOf(d))));
         all.AddRange(this.Things.Where(t => Wanted(t.Class)).Select(t => new WorldObject(t.Name, t.Class, new WorldPoint(t.X, t.Y), Dist(t.X, t.Y))));
         return all.Where(o => o.Distance <= nearMeters).OrderBy(o => o.Distance).ToList();
     }
@@ -148,12 +159,31 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
         this.Commands.Add(text);
         if (!this.ExecOk)
             return false;
-        if (text == "/ub usel Door")
+        var useName = text.StartsWith("/ub usel ", StringComparison.Ordinal) ? text.Substring("/ub usel ".Length) : null;
+        if (useName != null && this.Doors.Any(d => d.Name == useName))
         {
-            var door = this.Doors.Where(d => this.Walls.Contains(d.Closes))
-                .OrderBy(d => Math.Sqrt(Math.Pow(d.X - this.X, 2) + Math.Pow(d.Y - this.Y, 2))).FirstOrDefault();
-            if (door != null && Math.Sqrt(Math.Pow(door.X - this.X, 2) + Math.Pow(door.Y - this.Y, 2)) <= 5)
-                this.Walls.Remove(door.Closes);
+            this.Uses.Add(useName);
+            var door = this.Doors.Where(d => d.Name == useName)
+                .OrderBy(d => Math.Sqrt(Math.Pow(d.X - this.X, 2) + Math.Pow(d.Y - this.Y, 2))).First();
+            if (Math.Sqrt(Math.Pow(door.X - this.X, 2) + Math.Pow(door.Y - this.Y, 2)) <= 5)
+            {
+                if (this.IsClosed(door))
+                {
+                    this.Walls.Remove(door.Closes);
+                    if (door.ResetMs > 0)
+                    {
+                        this.At(this.Now + door.ResetMs, () =>
+                        {
+                            if (!this.IsClosed(door))
+                                this.Walls.Add(door.Closes);
+                        });
+                    }
+                }
+                else
+                {
+                    this.Walls.Add(door.Closes);
+                }
+            }
         }
         else if (text.StartsWith("/ub usel ", StringComparison.Ordinal))
         {

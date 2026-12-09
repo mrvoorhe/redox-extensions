@@ -8,8 +8,12 @@ namespace RedoxExtensions.Nav;
 /// <summary>A spot a stuck walk marked (Acquisition 9.4).  <c>Kind</c> is blocked, npc or door.</summary>
 public sealed record LearnedSpot(CellPos At, double Radius, double Heading, IReadOnlyList<string> Near, string Kind);
 
-/// <summary>A door the walker used (Acquisition 9.4 doors.jsonl).  <c>Outcome</c> is used or notOpened.</summary>
-public sealed record LearnedDoor(CellPos At, string Name, string Outcome);
+/// <summary>A door the walker used or saw (Acquisition 9.4 doors.jsonl).  <c>Outcome</c> is used, notOpened or seen.
+/// <c>Id</c> is the door object's id and <c>Doorway</c> the cells it stands between, when the walker knew them.</summary>
+public sealed record LearnedDoor(CellPos At, string Name, string Outcome, uint? Id = null, (uint CellA, uint CellB)? Doorway = null);
+
+/// <summary>A door read back from doors.jsonl: its id, name and the doorway it stands in.</summary>
+public sealed record RememberedDoor(uint Id, string Name, ulong DoorwayKey, uint CellA, uint CellB);
 
 /// <summary>Where the walker appends what it learned; may throw on IO failure (the walker turns that into a warning).</summary>
 public interface ILearnedLog
@@ -17,6 +21,9 @@ public interface ILearnedLog
     void Blocked(LearnedSpot spot);
 
     void Door(LearnedDoor door);
+
+    /// <summary>The doors written so far that have an id and a doorway (<see cref="LearnedLayer.LoadDoors"/>); none by default.</summary>
+    IReadOnlyList<RememberedDoor> LoadDoors(List<string> warnings) => Array.Empty<RememberedDoor>();
 }
 
 /// <summary>Appends to <c>navdata/learned/&lt;server&gt;/blocked.jsonl</c> and <c>doors.jsonl</c>, one JSON object per line.</summary>
@@ -42,6 +49,8 @@ public sealed class LearnedLog : ILearnedLog
 
     public void Door(LearnedDoor door) => Append(DoorsFile, DoorLine(door, _now(), _navDataId));
 
+    public IReadOnlyList<RememberedDoor> LoadDoors(List<string> warnings) => LearnedLayer.LoadDoors(Path.Combine(_dir, DoorsFile), warnings);
+
     public static string BlockedLine(LearnedSpot spot, DateTime t, string? navDataId) => new JsonObject
     {
         ["t"] = Stamp(t),
@@ -53,14 +62,23 @@ public sealed class LearnedLog : ILearnedLog
         ["navDataId"] = navDataId,
     }.ToJsonString();
 
-    public static string DoorLine(LearnedDoor door, DateTime t, string? navDataId) => new JsonObject
+    public static string DoorLine(LearnedDoor door, DateTime t, string? navDataId)
     {
-        ["t"] = Stamp(t),
-        ["name"] = door.Name,
-        ["at"] = PosJson(door.At),
-        ["outcome"] = door.Outcome,
-        ["navDataId"] = navDataId,
-    }.ToJsonString();
+        var o = new JsonObject { ["t"] = Stamp(t) };
+        if (door.Id is { } id)
+            o["id"] = id.ToString("X8", CultureInfo.InvariantCulture);
+        o["name"] = door.Name;
+        o["at"] = PosJson(door.At);
+        if (door.Doorway is { } w)
+        {
+            o["doorway"] = new JsonArray(JsonValue.Create(w.CellA.ToString("X8", CultureInfo.InvariantCulture)),
+                JsonValue.Create(w.CellB.ToString("X8", CultureInfo.InvariantCulture)));
+        }
+
+        o["navDataId"] = navDataId;
+        o["outcome"] = door.Outcome;
+        return o.ToJsonString();
+    }
 
     private static string Stamp(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
@@ -165,6 +183,69 @@ public static class LearnedLayer
         }
 
         return areas;
+    }
+
+    /// <summary>The doors in <c>doors.jsonl</c> that have an id and a doorway, the latest line per id winning.  Lines without
+    /// a <c>doorway</c> (old lines, the Observer's door list) are skipped; unparseable lines add a warning.</summary>
+    public static List<RememberedDoor> LoadDoors(string path, List<string> warnings)
+    {
+        var byId = new Dictionary<uint, RememberedDoor>();
+        var order = new List<uint>();
+        if (!File.Exists(path))
+            return new List<RememberedDoor>();
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"{path}: unreadable: {e.Message}");
+            return new List<RememberedDoor>();
+        }
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i]))
+                continue;
+            try
+            {
+                if (JsonNode.Parse(lines[i]) is not JsonObject o || o["doorway"] is not JsonArray pair || pair.Count != 2)
+                    continue;
+                var id = Hex(o["id"]);
+                var a = Hex(pair[0]);
+                var b = Hex(pair[1]);
+                if (id == null || a == null || b == null)
+                    continue;
+                if (!byId.ContainsKey(id.Value))
+                    order.Add(id.Value);
+                byId[id.Value] = new RememberedDoor(id.Value, NavOverlay.Str(o["name"]) ?? "Door", DoorwayRef.KeyOf(a.Value, b.Value), a.Value, b.Value);
+            }
+            catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
+            {
+                warnings.Add($"{path}:{i + 1}: skipped: {e.Message}");
+            }
+        }
+
+        return order.Select(id => byId[id]).ToList();
+    }
+
+    /// <summary>Doorway key to door name, for <see cref="IndoorOptions.RememberedDoors"/> (a name per doorway: the latest door wins).</summary>
+    public static Dictionary<ulong, string> DoorwayNames(IEnumerable<RememberedDoor> doors)
+    {
+        var map = new Dictionary<ulong, string>();
+        foreach (var d in doors)
+            map[d.DoorwayKey] = d.Name;
+        return map;
+    }
+
+    private static uint? Hex(JsonNode? n)
+    {
+        if (n is JsonValue v && v.TryGetValue<long>(out var num))
+            return num is >= 0 and <= uint.MaxValue ? (uint)num : null;
+        var text = NavOverlay.Str(n);
+        return text != null && uint.TryParse(text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text, NumberStyles.HexNumber,
+            CultureInfo.InvariantCulture, out var h) ? h : null;
     }
 
     private static bool Same(Sighting a, Sighting b) =>

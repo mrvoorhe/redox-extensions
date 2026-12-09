@@ -81,6 +81,55 @@ public class IndoorSelfTests
         Assert.That(w.Trace(new Vector3(5, 5, 0), new Vector3(5, 12, 0), A, out _), Is.Null, "off the floor");
     }
 
+    private static IndoorOptions Remember(ulong key, string name) =>
+        new() { RememberedDoors = new Dictionary<ulong, string> { [key] = name } };
+
+    [Test]
+    public void ARememberedDoorwayGetsADoorCornerAMeterAndAHalfBefore()
+    {
+        var w = TwoRooms();
+        var plain = Plan(w, A, new Vector3(2, 5, 0), B, new Vector3(18, 5, 0));
+        var r = Plan(w, A, new Vector3(2, 5, 0), B, new Vector3(18, 5, 0), Remember(DoorwayRef.KeyOf(A, B), "Oak Door"));
+        Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+        var doors = r.Corners.Where(c => c.Kind == CornerKind.Door).ToList();
+        Assert.That(doors, Has.Count.EqualTo(1));
+        Assert.That(doors[0].Note, Is.EqualTo("Oak Door"));
+        Assert.That(doors[0].At.X - Base, Is.EqualTo(10 - IndoorPathfinder.DoorLead).Within(0.05), "1.2 m before the wall line");
+        Assert.That(doors[0].At.Y - Base, Is.EqualTo(5).Within(0.05));
+        Assert.That(doors[0].Landcell, Is.EqualTo(A));
+        Assert.That(r.Corners[0].Kind, Is.EqualTo(CornerKind.Start));
+        Assert.That(r.Corners[^1].Kind, Is.EqualTo(CornerKind.Goal));
+        Assert.That(r.Length2D, Is.EqualTo(plain.Length2D).Within(0.01), "the extra corner is on the walk");
+        Assert.That(r.Cells, Is.EqualTo(plain.Cells));
+
+        Assert.That(plain.Corners.Any(c => c.Kind == CornerKind.Door), Is.False, "no memory, no Door corner");
+        var other = Plan(w, A, new Vector3(2, 5, 0), B, new Vector3(18, 5, 0), Remember(DoorwayRef.KeyOf(A, C), "Other"));
+        Assert.That(other.Corners.Any(c => c.Kind == CornerKind.Door), Is.False, "a different doorway");
+    }
+
+    [Test]
+    public void ADoorCornerIsNotMadeOfTheStartCorner()
+    {
+        var w = TwoRooms();
+        var r = Plan(w, A, new Vector3(9.5f, 5, 0), B, new Vector3(18, 5, 0), Remember(DoorwayRef.KeyOf(A, B), "Oak Door"));
+        Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+        Assert.That(r.Corners[0].Kind, Is.EqualTo(CornerKind.Start));
+        Assert.That(r.Corners.Any(c => c.Kind == CornerKind.Door), Is.False, "the start is 0.5 m from the doorway");
+    }
+
+    [Test]
+    public void DoorwayNearFindsTheDoorwayWithinTheRange()
+    {
+        var w = TwoRooms();
+        var hit = IndoorPathfinder.DoorwayNearIn(w, new WorldPoint(Base + 10, Base + 5), 2);
+        Assert.That(hit, Is.Not.Null);
+        Assert.That(hit!.Value.Key, Is.EqualTo(DoorwayRef.KeyOf(A, B)));
+        Assert.That(hit.Value.Center.X, Is.EqualTo(Base + 10).Within(0.01));
+        Assert.That(IndoorPathfinder.DoorwayNearIn(w, new WorldPoint(Base + 11.9, Base + 5), 2), Is.Not.Null, "1.9 m");
+        Assert.That(IndoorPathfinder.DoorwayNearIn(w, new WorldPoint(Base + 12.1, Base + 5), 2), Is.Null, "2.1 m");
+        Assert.That(IndoorPathfinder.DoorwayNearIn(w, new WorldPoint(Base + 10, Base + 5, 5), 2), Is.Null, "5 m above");
+    }
+
     [Test]
     public void TheGridSeesThePillarAndTheWalls()
     {

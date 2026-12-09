@@ -192,6 +192,8 @@ internal sealed class MeshPlanner : IPathPlanner
             outcome = Graph(from, to, options, hard, hardAreas, atlas, ownPortal);
         }
 
+        if (options.AvoidBuildingFloors && _data.Buildings == null)
+            outcome.Note = Join(outcome.Note, "no building outlines (worldmap.vec)");
         if (outcome.Exists && (soft.Count > 0 || hardAreas.Count > 0 || softAreas.Count > 0))
             Bend(outcome, soft, hardAreas.Concat(softAreas).ToList());
         if (outcome.Exists && (hardAreas.Count > 0 || hardCircles.Count > 0))
@@ -396,11 +398,31 @@ internal sealed class MeshPlanner : IPathPlanner
             flags |= NavPathApi.PathWallClearance;
 
         var r = new PathExResult();
-        var code = areas.Count > 0
-            ? DirectPath.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners,
-                new KeepOutFilter(circles, areas), circles, options.WallClearance, r)
-            : NavPathQuery.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners, portals,
-                options.WallClearance, r);
+        var buildings = options.AvoidBuildingFloors ? _data.Buildings : null;
+        var code = NavPathApi.ResultNoPath;
+        var buildingsAvoided = false;
+        if (buildings != null)
+        {
+            // First pass: round the building floors (and the portals and areas).  It counts only when it reaches the goal
+            // without giving up the portal filter; else today's pass runs, and its FellBack is the one that counts.
+            var first = new PathExResult();
+            var filter = new KeepOutFilter(circles, areas) { Building = (x, y) => buildings.Inside(x, y) >= 0 };
+            var c1 = DirectPath.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners, filter,
+                circles, options.WallClearance, first);
+            if (c1 == NavPathApi.ResultOk && !first.FellBack)
+            {
+                r = first;
+                code = c1;
+                buildingsAvoided = true;
+            }
+        }
+
+        if (!buildingsAvoided)
+            code = areas.Count > 0
+                ? DirectPath.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners,
+                    new KeepOutFilter(circles, areas), circles, options.WallClearance, r)
+                : NavPathQuery.FindPathEx(_mesh.Query, s.X, s.Y, s.Z, g.X, g.Y, g.Z, flags, options.MaxCorners, portals,
+                    options.WallClearance, r);
         var o = new Outcome
         {
             Mode = "direct",
@@ -418,6 +440,8 @@ internal sealed class MeshPlanner : IPathPlanner
         o.Corners.AddRange(r.Corners);
         if (r.Truncated)
             o.Note = (o.Note + " truncated").Trim();
+        if (buildings != null && !buildingsAvoided && o.Exists)
+            o.Note = Join(o.Note, "no way round the building floors");
         if (r.FellBack && options.Portals == PortalPolicy.Strict && o.Exists)
         {
             o.Status = PathStatus.NoPath;
@@ -439,7 +463,9 @@ internal sealed class MeshPlanner : IPathPlanner
         finder.StrictPortals = options.Portals == PortalPolicy.Strict;
         finder.NoGaps = !options.AllowGaps;
         finder.WallClearance = options.WallClearance;
-        finder.AvoidArea = areas.Count == 0 ? null : (x, y) => areas.Any(a => a.Contains(x, y));
+        var buildings = options.AvoidBuildingFloors ? _data.Buildings : null;
+        finder.AvoidArea = areas.Count == 0 && buildings == null ? null
+            : (x, y) => areas.Any(a => a.Contains(x, y)) || (buildings != null && buildings.Inside(x, y) >= 0);
 
         var o = new Outcome { Mode = "graph" };
         var from = new WorldPt(s.X, s.Y, s.Z);

@@ -70,6 +70,9 @@ internal sealed class MeshWalkOptions
 
     public bool AllowDetour { get; init; }
 
+    /// <summary>--avoid-buildings: keep the path off building floors where there is another way.</summary>
+    public bool AvoidBuildings { get; init; }
+
     public PortalPolicy Portals { get; init; } = PortalPolicy.Avoid;
 
     public double WallClearance { get; init; } = 1.0;
@@ -447,6 +450,7 @@ internal sealed class MeshWalker
         this._intoPortalGoal = this._options.IntoPortal && points.Count > 0 ? this.GoalFor(points, points.Count - 1) : null;
         try
         {
+            this.ScanDoors(points);
             for (var i = 0; i < points.Count; i++)
             {
                 var leg = this.WalkLeg(this.GoalFor(points, i), i == points.Count - 1);
@@ -497,6 +501,7 @@ internal sealed class MeshWalker
             TargetPortal = lastLeg && this._options.IntoPortal ? goal : null,
             WallClearance = this._options.WallClearance,
             Avoid = this.AllCircles(),
+            AvoidBuildingFloors = this._options.AvoidBuildings,
         };
         var to = this.GoalCell(from, goal, lastLeg);
         return NavRouter.FindPath(this._data, this._planner, from, to, options, this.IndoorOptionsFor(from, to, goal, lastLeg));
@@ -568,14 +573,152 @@ internal sealed class MeshWalker
             Add(c.X, c.Y, this._softZ.TryGetValue(c, out var cz) ? cz : this._pose?.Z ?? from.Z, Math.Min(c.Radius, this._options.IndoorCreatureRadius), c.Label);
         foreach (var a in this._data.StaticAvoids.Where(a => a.Indoor && a.Cell.Value.Landblock == lb))
             Add(a.Center.X, a.Center.Y, a.Cell.Value.Z, a.Radius, a.Id);
+        uint? goalPortal = null;
+        var target = lastLeg && this._options.IntoPortal ? WorldObstacles.PortalAt(this._worldPortals, goal, PortalMeters) : null;
         foreach (var p in this._worldPortals)
         {
             if (lastLeg && this._options.IntoPortal && p.At.FlatDistanceTo(goal) <= PortalMeters)
+            {
+                // The portal we walk into is no keep-out; but with an indoor goal and its id the planner is told which it is,
+                // and marks the last corner Portal (Plan-IndoorPathing 5.7).
+                if (ReferenceEquals(p, target) && to.IsIndoor && p.Id != 0)
+                {
+                    goalPortal = p.Id;
+                    keep.Add(new KeepOut(new CellPos(inEnd.Landcell, p.At.X - bx, p.At.Y - by, p.At.HasZ ? p.At.Z : to.Z),
+                        this._options.IndoorPortalRadius, p.Name, p.Id));
+                }
+
                 continue;
+            }
+
             Add(p.At.X, p.At.Y, p.At.HasZ ? p.At.Z : from.Z, this._options.IndoorPortalRadius, p.Name);
         }
 
-        return new IndoorOptions { KeepOuts = keep };
+        return new IndoorOptions { KeepOuts = keep, RememberedDoors = this._rememberedDoors, GoalPortalToEnter = goalPortal };
+    }
+
+    // ---- Doors on the way (Plan-IndoorPathing 5.6, 5.7) ----
+
+    /// <summary>A door this walk used: by id, doorway or place, so a path that passes it again soon doesn't close it.</summary>
+    private sealed record DoorUse(uint Id, ulong? Key, WorldPoint At, long T);
+
+    private const int DoorResetMs = 25000;
+    private const double DoorSameMeters = 3.5;
+    private const double DoorScanMeters = 40;
+    private const double DoorwayMeters = 2.0;
+    private const double DoorCornerMeters = 5;
+
+    private readonly List<DoorUse> _doorUses = new();
+    private Dictionary<ulong, string> _rememberedDoors = new();
+
+    /// <summary>
+    /// At the start of a walk with an indoor end (and the learned layer on): the doors around, within 40 m, are matched to
+    /// their doorways and written as <c>seen</c>, unless the log already has their id; the doors remembered from earlier
+    /// walks go to the planner as door corners.  With no learned log nothing is read or written.
+    /// </summary>
+    private void ScanDoors(IReadOnlyList<WorldPoint> points)
+    {
+        this._rememberedDoors = new Dictionary<ulong, string>();
+        var planner = IndoorPlanners.Current;
+        if (this._learned == null || planner == null)
+            return;
+        var from = new CellPos(this._pose.Landcell, this._pose.X, this._pose.Y, this._pose.Z);
+        var to = points.Count > 0 ? this.GoalCell(from, this.GoalFor(points, points.Count - 1), true) : from;
+        var inEnd = from.IsIndoor ? from : to;
+        if (!inEnd.IsIndoor)
+            return;
+
+        var remembered = new List<RememberedDoor>();
+        try
+        {
+            var warnings = new List<string>();
+            remembered.AddRange(this._learned.LoadDoors(warnings));
+            foreach (var w in warnings)
+                if (!this._warnings.Contains(w))
+                    this._warnings.Add(w);
+        }
+        catch (Exception e)
+        {
+            this._warnings.Add("learned doors not read: " + e.Message);
+        }
+
+        var known = new HashSet<uint>(remembered.Select(d => d.Id));
+        var seen = this._world?.Query(new[] { "Door" }, DoorScanMeters) ?? (IReadOnlyList<WorldObject>)Array.Empty<WorldObject>();
+        foreach (var d in seen)
+        {
+            if (d.Id == 0 || known.Contains(d.Id) || planner.DoorwayNear(inEnd.Landblock, d.At, DoorwayMeters) is not { } doorway)
+                continue;
+            known.Add(d.Id);
+            remembered.Add(new RememberedDoor(d.Id, d.Name, doorway.Key, doorway.CellA, doorway.CellB));
+            var at = planner.Locate(d.At, inEnd.Landblock, out _) ?? this.CellAt(d.At);
+            this.Learn(l => l.Door(new LearnedDoor(at, d.Name, "seen", d.Id, (doorway.CellA, doorway.CellB))));
+        }
+
+        this._rememberedDoors = LearnedLayer.DoorwayNames(remembered);
+    }
+
+    /// <summary>The doorway a door object stands in, or null (no planner, no id, none within 2 m).</summary>
+    private DoorwayRef? DoorwayOf(WorldObject door)
+    {
+        if (door == null || door.Id == 0 || IndoorPlanners.Current is not { } planner)
+            return null;
+        return planner.DoorwayNear((ushort)(this._pose.Landcell >> 16), door.At, DoorwayMeters);
+    }
+
+    /// <summary>A door used by this walk: remembered for 25 s (it resets at about 30 s; using an open door closes it), and its
+    /// doorway becomes a door corner of the next plan.</summary>
+    private void NoteDoorUse(WorldObject door, DoorwayRef? doorway, WorldPoint at)
+    {
+        this._doorUses.Add(new DoorUse(door?.Id ?? 0, doorway?.Key, at, this._clock.Now));
+        if (doorway is { } d && !this._rememberedDoors.ContainsKey(d.Key))
+            this._rememberedDoors[d.Key] = door?.Name ?? "Door";
+    }
+
+    private static LearnedDoor DoorRecord(CellPos at, WorldObject door, string outcome, DoorwayRef? doorway) =>
+        new(at, door.Name, outcome, door.Id != 0 ? door.Id : null, doorway is { } d ? (d.CellA, d.CellB) : null);
+
+    /// <summary>The first Door or Portal corner among those <c>Passed</c> or <c>Advance</c> moved over (from
+    /// <paramref name="from"/> up to <paramref name="idx"/>): they are stops, not corners to skip.</summary>
+    private static int HoldSpecialCorner(IReadOnlyList<PathCorner> corners, int from, int idx, int lastIdx)
+    {
+        for (var i = Math.Max(from, 1); i < idx && i < lastIdx; i++)
+        {
+            if (corners[i].Kind is CornerKind.Door or CornerKind.Portal)
+                return i;
+        }
+
+        return idx;
+    }
+
+    /// <summary>
+    /// Stopped at a Door corner: <c>/ub usel &lt;name&gt;</c> and wait, unless <c>--doors off</c> or this walk used that door
+    /// within the last 25 s.  Not a stuck try; a door that stays shut is the stuck ladder's.  Null to go on, else how the walk
+    /// ends (a pose read failed).  A teleport is left in <c>_teleported</c>.
+    /// </summary>
+    private FollowEnd? UseDoorCorner(MeshLegReport leg, PathCorner corner)
+    {
+        var o = this._options;
+        if (!o.Doors || this._commands == null)
+            return null;
+        var name = string.IsNullOrEmpty(corner.Note) ? "Door" : corner.Note;
+        var now = this._clock.Now;
+        this._doorUses.RemoveAll(u => now - u.T > DoorResetMs);
+        var door = this._world?.Query(new[] { "Door" }, DoorCornerMeters)
+            .Where(w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(w => w.At.FlatDistanceTo(corner.At)).FirstOrDefault();
+        var doorway = this.DoorwayOf(door);
+        var at = door?.At ?? corner.At;
+        if (this._doorUses.Any(u => (door != null && door.Id != 0 && u.Id == door.Id) || (doorway != null && u.Key == doorway.Value.Key)
+                || u.At.FlatDistanceTo(at) <= DoorSameMeters))
+            return null;
+
+        this._commands.Exec($"/ub usel {name}");
+        leg.DoorsUsed++;
+        this.NoteDoorUse(door, doorway, at);
+        if (door != null)
+            this.Learn(l => l.Door(DoorRecord(this.CellAt(door.At), door, "used", doorway)));
+        this._clock.Sleep(o.DoorWaitMs);
+        return this.Read() ? null : FollowEnd.Bridge;
     }
 
     /// <summary>The outcome name for a plan that can't be walked as it is, or null when it can.</summary>
@@ -893,20 +1036,26 @@ internal sealed class MeshWalker
             var at = AtPose(this._pose);
             distanceToGoal = at.FlatDistanceTo(goal);
             var indoors = this.Indoors;
+            var heldFrom = idx;
             while (indoors && idx > 0 && idx < lastIdx && Passed(corners[idx - 1].At, corners[idx].At, at))
                 idx++;
             idx = PathTools.Advance(corners, idx, at, indoors ? o.IndoorCornerReach : o.CornerReach, 0, o.Lookahead, clear);
             idx = Math.Min(idx, lastIdx);
+            idx = HoldSpecialCorner(corners, heldFrom, idx, lastIdx);
             st.LastIdx = idx;
             var isLastCorner = idx == lastIdx;
+
+            // A Door or Portal corner (not the last) is a place to stop and use something, not one to run through.
+            var special = !straight && !isLastCorner && corners[idx].Kind is CornerKind.Door or CornerKind.Portal;
             var target = corners[idx].At;
-            var radius = isLastCorner ? lastRadius : indoors ? o.IndoorCornerReach : o.CornerReach;
+            var radius = isLastCorner ? lastRadius : special ? (corners[idx].Kind == CornerKind.Portal ? 2.0 : o.IndoorCornerReach)
+                : indoors ? o.IndoorCornerReach : o.CornerReach;
 
             double? maxRunOff = null;
-            if (!isLastCorner && this.IsSharp(corners, idx, at))
+            if (!isLastCorner && !special && this.IsSharp(corners, idx, at))
                 maxRunOff = o.SharpRunOffDegrees;
 
-            var step = this._steerer.Step(this._pose, target, isLastCorner && lastLeg, radius, deadline, maxRunOff, isLastCorner);
+            var step = this._steerer.Step(this._pose, target, (isLastCorner && lastLeg) || special, radius, deadline, maxRunOff, isLastCorner || special);
             switch (step.Kind)
             {
                 case SteerKind.Refused:
@@ -924,6 +1073,17 @@ internal sealed class MeshWalker
                 case SteerKind.Arrived:
                     if (!isLastCorner)
                     {
+                        if (special && corners[idx].Kind == CornerKind.Portal)
+                            return this.EnterPortal(leg, corners[idx].At, false);
+                        if (special)
+                        {
+                            var doorEnd = this.UseDoorCorner(leg, corners[idx]);
+                            if (doorEnd != null)
+                                return doorEnd.Value;
+                            if (this._teleported)
+                                return this.TeleportEnd(lastLeg);
+                        }
+
                         idx++;
                         continue;
                     }
@@ -1127,7 +1287,9 @@ internal sealed class MeshWalker
             st.DoorTries++;
             leg.DoorsUsed++;
             this._commands.Exec("/ub usel Door");
-            this.Learn(l => l.Door(new LearnedDoor(this.CellAt(door.At), door.Name, "used")));
+            var doorway = this.DoorwayOf(door);
+            this.NoteDoorUse(door, doorway, door.At);
+            this.Learn(l => l.Door(DoorRecord(this.CellAt(door.At), door, "used", doorway)));
             this._clock.Sleep(o.DoorWaitMs);
             if (!this.Read())
                 return new StuckResult(StuckAction.End, FollowEnd.Bridge);
@@ -1174,7 +1336,7 @@ internal sealed class MeshWalker
             var learnedKind = door != null ? "door" : KindName(kind);
             this.Learn(l => l.Blocked(new LearnedSpot(this.CellAt(spot), radius, heading, near, learnedKind)));
             if (door != null)
-                this.Learn(l => l.Door(new LearnedDoor(this.CellAt(door.At), door.Name, "notOpened")));
+                this.Learn(l => l.Door(DoorRecord(this.CellAt(door.At), door, "notOpened", this.DoorwayOf(door))));
         }
 
         st.Tries++;

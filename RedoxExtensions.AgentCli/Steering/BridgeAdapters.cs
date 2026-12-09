@@ -98,7 +98,8 @@ internal sealed class BridgeWorld : IWorldQuery
                 }
 
                 list.Add(new WorldObject(o["name"]?.GetValue<string>() ?? "", o["class"]?.GetValue<string>() ?? "",
-                    WorldPoint.FromNav(ew, ns, z), o["distance"]?.GetValue<double>() ?? 0));
+                    WorldPoint.FromNav(ew, ns, z), o["distance"]?.GetValue<double>() ?? 0,
+                    o["id"] is JsonValue idv && idv.TryGetValue<long>(out var oid) && oid is >= 0 and <= uint.MaxValue ? (uint)oid : 0u));
             }
 
             if (result?["nextOffset"] is JsonValue next && list.Count < MaxObjects)

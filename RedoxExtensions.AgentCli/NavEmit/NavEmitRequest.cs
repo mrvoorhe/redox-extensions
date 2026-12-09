@@ -46,6 +46,7 @@ internal sealed record EmitOptions
     public double MaxDetourRatio { get; init; } = 1.3;
     public double SnapRadiusM { get; init; } = 12;
     public bool AvoidPortals { get; init; } = true;
+    public bool AvoidBuildingFloors { get; init; }
     public string Mode { get; init; } = "auto";
     public string TargetPortalAt { get; init; } = "";
 
@@ -191,6 +192,7 @@ internal sealed class NavEmitRequest
             MaxDetourRatio = (double?)o["max_detour_ratio"] ?? d.MaxDetourRatio,
             SnapRadiusM = (double?)o["snap_radius_m"] ?? d.SnapRadiusM,
             AvoidPortals = (bool?)o["avoid_portals"] ?? d.AvoidPortals,
+            AvoidBuildingFloors = (bool?)o["avoid_building_floors"] ?? d.AvoidBuildingFloors,
             Mode = (string?)o["mode"] ?? d.Mode,
             TargetPortalAt = (string?)o["target_portal_at"] ?? d.TargetPortalAt,
         };

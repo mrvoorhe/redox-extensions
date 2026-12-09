@@ -125,6 +125,7 @@ public partial class Cli
             FallbackStuckMs = stuckMs,
             FallbackStraight = fallback == "straight",
             AllowDetour = parsed.Has("allow-detour"),
+            AvoidBuildings = parsed.Has("avoid-buildings"),
             Portals = portals.Value,
             WallClearance = double.IsNaN(wall) ? new PathOptions().WallClearance : wall,
             IntoPortal = parsed.Has("into-portal"),

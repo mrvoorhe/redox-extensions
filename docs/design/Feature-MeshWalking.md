@@ -35,11 +35,18 @@ info` counts each by layer, and `nav path` lists `avoidAreasCrossed`.
 
 ```
 rectl nav path <ew> <ns> [<z>] <ew> <ns> [<z>] [--mode auto|direct|graph] [--portals off|avoid|strict]
-               [--wall <m>] [--into-portal] [--no-guard] [--format json|walkto]
+               [--wall <m>] [--into-portal] [--no-guard] [--avoid-buildings] [--format json|walkto]
 rectl nav info <ew> <ns> | <landblock hex>
 rectl nav where
 rectl nav check
 ```
+
+`--avoid-buildings` (off by default) keeps the path off building floors where there is another way: it reads the
+building outlines in the NavData's `worldmap.vec` and leaves out every navmesh polygon whose middle is inside one (the
+polygons under the path's start and goal are always allowed).  Graph mode does it in the vendored path finder, Direct
+mode in a first pass before the usual portal/avoid-area pass.  When there is no way round, the path goes through as
+before (Direct adds the note `no way round the building floors`; it is not the portal fallback, so `--portals strict`
+still holds).  Without `worldmap.vec` the note is `no building outlines (worldmap.vec)` and the path is unchanged.
 
 All take `--navdata`, `--overlay`, `--server`, `--no-learned`.  Coordinates are nav (east, north) as `go to` takes
 them; `z` is VT units (meters / 240).  Four numbers mean no z, six mean both; five is refused.
@@ -94,7 +101,28 @@ walks from the AC client dats instead.  It ports RynthNav.TownNet's floor grid (
     * the walk's blocked spots (1 m);
     * live portals (1 m);
     * NPCs and monsters (0.6 m, at their own height: a dungeon has floors above each other).
+  * With `--into-portal` and an indoor goal, the portal being entered is not a keep-out for the planner to avoid: it is
+    named by its object id (`GoalPortalToEnter` plus a keep-out carrying the same id), so the plan's last corner is a
+    `Portal` corner.
   * Each leg's JSON lists its `cells`.
+* **Door and Portal corners (`go to --mesh`, indoors):** the walker does not skip these and does not run through them.
+  * A **Door** corner is 1.2 m before a doorway the walker remembers a door in (see "Door memory").  It stops there and, with
+    `--doors on`, sends `/ub usel <door name>` (the full name from the `world` query), waits 800 ms and goes on.  It is not a
+    stuck try.  A door it used less than 25 s ago in this walk is not used again (doors close by themselves after about
+    30 s, and using an open door closes it, see `DoorDetection.md`), so a path that passes a door twice opens it once.  A
+    door that stays shut stalls the walk, and the stuck ladder below handles it as before.
+  * A **Portal** corner (the last corner of an `--into-portal` walk to an indoor portal; also one in the middle of a path)
+    stops within 2 m and uses the portal the way `--into-portal` does (below), whether or not it is the last point.
+* **Door memory** (`doors.jsonl` in the learned layer, the same folder as `blocked.jsonl`; nothing is read or written with
+  `--no-learned`):
+  * At the start of a walk with an indoor end, one `world --class Door --near 40` request matches each door to the doorway
+    it stands in (within 2 m) and writes a `seen` line (door id, name, position, the two cells of the doorway) for each door
+    whose id the file doesn't have yet.
+  * The doors with an id and a doorway in that file (latest line per id) go to the planner as `RememberedDoors`, which puts
+    a Door corner before each of their doorways the path crosses.  Lines without a doorway (older ones, the Observer's) are
+    ignored.
+  * A door used by a Door corner is written as `used`; one the stuck ladder opens is written as `used` or `notOpened`, with
+    its id and doorway when they are known.
 
 ## Agent radius
 
@@ -112,7 +140,8 @@ oracle, the Halls drop to the Daily Portals) need the AC client dats and are ski
 ## Walking: `rectl go to --mesh`
 
 `rectl go to <ew> <ns> [...] --mesh` plans each leg from where the character stands and follows the corners with the key
-steering of plain `go to`.  `MeshWalker` is the state machine (Plan, Follow, Fallback), `WorldObstacles` turns `world`
+steering of plain `go to`.  `--avoid-buildings` (off by default) is the same flag as in `nav path`: the plan keeps off
+building floors where there is another way.  `MeshWalker` is the state machine (Plan, Follow, Fallback), `WorldObstacles` turns `world`
 results into circles; `MeshWalkerTests` runs both against `FakeGame`, a simulated character on virtual time.
 
 ### When stuck (`--replans <n>`, default 4, `--doors on|off`)
@@ -130,8 +159,8 @@ goal resets them.  On each event it asks `world --class Door,Npc,Monster,Portal 
 A blocked spot is a hard circle (r 2.5 m) 3.5 m ahead of the last drive heading, at most 12 per walk.  Then it steps
 aside (`PathTools.UnstickHeading`, sides alternating, at most 1.6 s) and plans again with every circle.  After the last
 try it ends `stuck`; the hint gives the position, heading and the last three spots.  A straight fallback leg (or a gap
-leg) does the same steps but walks straight on instead of planning.  Blocked spots are not written to the learned
-layer yet.
+leg) does the same steps but walks straight on instead of planning.  Blocked spots (never monsters) and the doors it
+used or failed to open are appended to the learned layer (`blocked.jsonl`, `doors.jsonl`) unless `--no-learned`.
 
 ### Obstacles from the world (`--obstacles`, default `Npc`)
 

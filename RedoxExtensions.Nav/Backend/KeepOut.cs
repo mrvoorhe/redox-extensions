@@ -292,6 +292,13 @@ internal sealed class KeepOutFilter : IDtQueryFilter
     private readonly double[] _xs = new double[8], _ys = new double[8];
     public long AllowA, AllowB;
 
+    /// <summary>
+    /// Ground to keep off (a building's outline), tested at a polygon's middle only, as the vendored AreaFilter does (a
+    /// polygon with just a corner inside is kept: big open-ground polygons reach under eaves).  The start's and the goal's
+    /// polygons are always allowed.
+    /// </summary>
+    public Func<double, double, bool>? Building;
+
     public KeepOutFilter(PortalAvoid? circles, IReadOnlyList<KeepOutPolygon> areas)
     {
         _circles = circles;
@@ -306,6 +313,20 @@ internal sealed class KeepOutFilter : IDtQueryFilter
             return true;
         var n = Math.Min(poly.vertCount, _xs.Length);
         var v = tile.data.verts;
+        if (Building != null && n > 0)
+        {
+            double mx = 0, my = 0;
+            for (var i = 0; i < n; i++)
+            {
+                var k = poly.verts[i] * 3;
+                mx += v[k];
+                my += v[k + 2];
+            }
+
+            if (Building(mx / n, my / n))
+                return false;
+        }
+
         double zLo = double.MaxValue, zHi = double.MinValue;
         for (var i = 0; i < n; i++)
         {

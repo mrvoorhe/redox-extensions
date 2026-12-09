@@ -19,6 +19,7 @@ Vendored verbatim from RynthSuite (MIT, see LICENSE-RynthSuite.txt).  Never edit
 | `Plugins/RynthCore.Plugin.RynthNav/PortalAvoid.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/PortalAvoid.cs` | `01e4a234e93e50a88066d46411b51a0cf843661a398ead8bb7227c4d2cec2761` | none |
 | `Plugins/RynthCore.Plugin.RynthNav/AvoidFilter.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/AvoidFilter.cs` | `4765c6cd0b2e754f923a62b338e3af17eba523337cf86e4dff20b360c0967bb8` | none |
 | `Plugins/RynthCore.Plugin.RynthNav/AreaFilter.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/AreaFilter.cs` | `9da0659414f125df29c0b27517be0e00120498f226023e74ef1f681bac8de332` | none |
+| `Plugins/RynthCore.Plugin.RynthNav/BuildingOutlines.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/BuildingOutlines.cs` | `b655d4522690c92d40e59003d3674716f498ace57871a603ea63c70ddf6b75d4` | none |
 | `Plugins/RynthCore.Plugin.RynthNav/NavRegions.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/NavRegions.cs` | `89c43c85db19106be7bc5988a298b4ad9f444484e3b6cd816a502386b798a75f` | none |
 | `Plugins/RynthCore.Plugin.RynthNav/NavGraph.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/NavGraph.cs` | `bca5b217684b0b2790e1f0166a17cbf32e506189402f69f9344ef6222e9bb457` | none |
 | `Plugins/RynthCore.Plugin.RynthNav/NavCoarse.cs` | `ThirdParty/RynthNav/Plugins/RynthCore.Plugin.RynthNav/NavCoarse.cs` | `be7d9c028a91955827498f1685e13b0cabd900a314279d72721c428ae93ac6fe` | none |

@@ -22,6 +22,17 @@ internal sealed class FakeLearnedLog : ILearnedLog
 
     public bool Throw { get; init; }
 
+    /// <summary>What <see cref="LoadDoors"/> answers: the doors "remembered" before the walk.</summary>
+    public List<RememberedDoor> Remembered { get; } = new();
+
+    public int Loads { get; private set; }
+
+    public IReadOnlyList<RememberedDoor> LoadDoors(List<string> warnings)
+    {
+        this.Loads++;
+        return this.Remembered;
+    }
+
     public void Blocked(LearnedSpot spot)
     {
         if (this.Throw)
@@ -226,6 +237,38 @@ public class LearnedTests
         Assert.That((string?)door["name"], Is.EqualTo("Door"));
         Assert.That((string?)door["at"]!["cell"], Is.EqualTo("01D90105"));
         Assert.That((string?)door["outcome"], Is.EqualTo("used"));
+    }
+
+    [Test]
+    public void ADoorLineHasTheIdAndDoorwayAndReadsBack()
+    {
+        var path = Path.Combine(this._root, "doors.jsonl");
+        var door = new LearnedDoor(new CellPos(0x01D90105, 10, 20, -6), "Door", "used", 0x7A1B0023, (0x01D90105, 0x01D90106));
+        var line = LearnedLog.DoorLine(door, Now, "abc");
+        Assert.That(line, Is.EqualTo("{\"t\":\"2026-12-07T12:00:00Z\",\"id\":\"7A1B0023\",\"name\":\"Door\",\"at\":{\"cell\":\"01D90105\",\"x\":10,\"y\":20,\"z\":-6}," +
+            "\"doorway\":[\"01D90105\",\"01D90106\"],\"navDataId\":\"abc\",\"outcome\":\"used\"}"));
+        var renamed = LearnedLog.DoorLine(door with { Name = "Oak Door", Doorway = (0x01D90106, 0x01D90105) }, Now, "abc");
+        var old = LearnedLog.DoorLine(new LearnedDoor(new CellPos(0x01D90105, 10, 20, -6), "Door", "used"), Now, "abc");
+        File.WriteAllLines(path, new[]
+        {
+            old,
+            "{\"name\":\"Mine Door\",\"at\":{\"cell\":\"01D90105\",\"x\":1,\"y\":2,\"z\":0},\"sightings\":3}",
+            line,
+            "",
+            "not json",
+            renamed,
+        });
+
+        var warnings = new List<string>();
+        var doors = LearnedLayer.LoadDoors(path, warnings);
+
+        Assert.That(doors, Has.Count.EqualTo(1), "lines without a doorway are skipped; the latest line per id wins");
+        Assert.That(doors[0].Id, Is.EqualTo(0x7A1B0023u));
+        Assert.That(doors[0].Name, Is.EqualTo("Oak Door"));
+        Assert.That(doors[0].DoorwayKey, Is.EqualTo(DoorwayRef.KeyOf(0x01D90105, 0x01D90106)));
+        Assert.That(warnings, Has.Count.EqualTo(1), "only the unparseable line warns");
+        Assert.That(LearnedLayer.DoorwayNames(doors)[doors[0].DoorwayKey], Is.EqualTo("Oak Door"));
+        Assert.That(LearnedLayer.LoadDoors(Path.Combine(this._root, "none.jsonl"), warnings), Is.Empty);
     }
 
     // ---- Reader ----

@@ -164,6 +164,8 @@ public partial class Cli
             ["snap_radius_m"] = request.Options.SnapRadiusM, ["avoid_portals"] = request.Options.AvoidPortals,
             ["mode"] = request.Options.Mode, ["portal_radius_m"] = new JsonArray(request.Options.PortalRadiiM.Select(r => (JsonNode)JsonValue.Create(r)!).ToArray()),
         };
+        if (request.Options.AvoidBuildingFloors)
+            optionsJson["avoid_building_floors"] = true;
         var tiles = result.Navs.SelectMany(n => n.Nodes).Where(n => n.IsPoint).Select(n => n.At.Landblock.ToString("X4")).Distinct().OrderBy(t => t, StringComparer.Ordinal).ToList();
         result.Provenance["rectl"] = version;
         result.Provenance["navdata"] = location.NavDataId ?? data.SetId;

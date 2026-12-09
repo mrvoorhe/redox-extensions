@@ -290,6 +290,7 @@ public partial class Cli
                 ? double.Parse(wall, CultureInfo.InvariantCulture)
                 : new PathOptions().WallClearance,
             Guard = parsed.Has("no-guard") ? DetourGuard.None : DetourGuard.Default,
+            AvoidBuildingFloors = parsed.Has("avoid-buildings"),
         };
 
         var clock = Stopwatch.StartNew();

@@ -11,6 +11,8 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
     public const int NodeCap = 1_500_000;
     public const float DensifySpacing = 1.5f;
     private const float NarrowPenalty = 3f;
+    /// <summary>How far before a remembered doorway its Door corner is.</summary>
+    public const float DoorLead = 1.2f;
     private const float MaxDrop = 6f;
     private const int WorldCacheSize = 4;
 
@@ -227,6 +229,33 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
         }
 
         return null;
+    }
+
+    public DoorwayRef? DoorwayNear(ushort landblock, WorldPoint p, double maxMeters)
+    {
+        lock (_gate)
+            return World(landblock) is { } w ? DoorwayNearIn(w, p, maxMeters) : null;
+    }
+
+    internal static DoorwayRef? DoorwayNearIn(IndoorWorld w, WorldPoint p, double maxMeters)
+    {
+        double bx = (w.Landblock >> 8) * WorldPoint.LandblockMeters, by = (w.Landblock & 0xFF) * WorldPoint.LandblockMeters;
+        double lx = p.X - bx, ly = p.Y - by;
+        Doorway? best = null;
+        var bestD = maxMeters;
+        foreach (var d in w.Doorways)
+        {
+            if (p.HasZ && Math.Abs(d.Center.Z - p.Z) > 2.5)
+                continue;
+            var dist = Math.Sqrt((d.Center.X - lx) * (d.Center.X - lx) + (d.Center.Y - ly) * (d.Center.Y - ly));
+            if (dist <= bestD)
+            {
+                bestD = dist;
+                best = d;
+            }
+        }
+
+        return best is { } b ? new DoorwayRef(b.Key, b.A, b.B, WorldPoint.FromCell(b.A, b.Center.X, b.Center.Y, b.Center.Z)) : null;
     }
 
     public IReadOnlyList<(CellPos Inside, WorldPoint Outside)> OutdoorExits(ushort landblock)
@@ -565,21 +594,24 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
     {
         WorldPoint World(Waypoint p) => WorldPoint.FromCell(p.Cell, p.P.X, p.P.Y, p.P.Z);
         var corners = new List<PathCorner>();
+        var cells = new List<uint>();
         for (var i = 0; i < points.Count; i++)
         {
+            if (i > 0)
+            {
+                var trace = w.Trace(points[i - 1].P, points[i].P, points[i - 1].Cell, out _);
+                foreach (var c in trace ?? new List<uint> { points[i].Cell })
+                    if (cells.Count == 0 || cells[^1] != c)
+                        cells.Add(c);
+                if (trace != null && options.RememberedDoors.Count > 0)
+                    AnnotateDoors(w, points[i - 1], points[i], trace, options.RememberedDoors, corners);
+            }
+
             var kind = i == 0 ? CornerKind.Start
                 : i < points.Count - 1 ? CornerKind.Turn
                 : status != PathStatus.Ok ? CornerKind.Turn
                 : options.GoalPortalToEnter != null ? CornerKind.Portal : CornerKind.Goal;
             corners.Add(new PathCorner(World(points[i]), i == 0 ? LegKind.Start : LegKind.Mesh, kind, points[i].Cell));
-        }
-
-        var cells = new List<uint>();
-        for (var i = 1; i < points.Count; i++)
-        {
-            foreach (var c in w.Trace(points[i - 1].P, points[i].P, points[i - 1].Cell, out _) ?? new List<uint> { points[i].Cell })
-                if (cells.Count == 0 || cells[^1] != c)
-                    cells.Add(c);
         }
 
         double len2 = 0, len3 = 0;
@@ -604,6 +636,41 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
             Note = string.IsNullOrEmpty(note) ? timingNote : $"{note}; {timingNote}",
             ElapsedMs = clock.ElapsedMilliseconds,
         };
+    }
+
+    /// <summary>Annotate (Plan-IndoorPathing 5.3 step 8): for each remembered doorway the segment a-b crosses, a
+    /// <see cref="CornerKind.Door"/> corner on the segment <see cref="DoorLead"/> before the crossing, clamped to the
+    /// segment's start (there the start corner is made the Door corner, unless it is the walk's start).  The corners
+    /// are on the walk, so its length is unchanged.  Appended to <paramref name="corners"/> before b's corner.</summary>
+    private static void AnnotateDoors(IndoorWorld w, Waypoint a, Waypoint b, List<uint> trace, IReadOnlyDictionary<ulong, string> remembered,
+        List<PathCorner> corners)
+    {
+        var ab = new Vector2(b.P.X - a.P.X, b.P.Y - a.P.Y);
+        var len = ab.Length();
+        if (len < 0.01f)
+            return;
+        for (var k = 1; k < trace.Count; k++)
+        {
+            if (w.DoorwayBetween(trace[k - 1], trace[k]) is not { } d || !remembered.TryGetValue(d.Key, out var name))
+                continue;
+            var t = d.Normal != Vector2.Zero && MathF.Abs(Vector2.Dot(ab, d.Normal)) > 1e-4f
+                ? Vector2.Dot(new Vector2(d.Center.X - a.P.X, d.Center.Y - a.P.Y), d.Normal) / Vector2.Dot(ab, d.Normal)
+                : Vector2.Dot(new Vector2(d.Center.X - a.P.X, d.Center.Y - a.P.Y), ab) / (len * len);
+            t = Math.Clamp(t, 0f, 1f);
+            var td = t - DoorLead / len;
+            WorldPoint World(Waypoint p) => WorldPoint.FromCell(p.Cell, p.P.X, p.P.Y, p.P.Z);
+            if (td <= 1e-3f)
+            {
+                if (corners.Count > 1 && corners[^1].Kind == CornerKind.Turn)
+                    corners[^1] = corners[^1] with { Kind = CornerKind.Door, Note = name };
+                continue;
+            }
+
+            var pt = Vector3.Lerp(a.P, b.P, td);
+            var cell = w.Trace(a.P, pt, a.Cell, out _)?[^1] ?? a.Cell;
+            var z = w.FloorZ(w.Cells[cell], pt.X, pt.Y, pt.Z, 0.05f) ?? pt.Z;
+            corners.Add(new PathCorner(World(new Waypoint(cell, new Vector3(pt.X, pt.Y, z))), LegKind.Mesh, CornerKind.Door, cell, name));
+        }
     }
 
     private static PathResult Fail(PathStatus status, string note, Stopwatch clock, Dictionary<string, long>? timings = null, int gridNodes = 0) =>

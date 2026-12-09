@@ -28,6 +28,32 @@ public sealed class NavData : IDisposable
 
     internal string Dir { get; }
 
+    private BuildingOutlines? _buildings;
+    private bool _buildingsLoaded;
+
+    /// <summary>The building outlines (worldmap.vec), read on first use; null when the file isn't in the NavData.</summary>
+    internal BuildingOutlines? Buildings
+    {
+        get
+        {
+            lock (_warnings)
+            {
+                if (!_buildingsLoaded)
+                {
+                    _buildings = BuildingOutlines.Load(Path.Combine(Dir, BuildingOutlines.FileName));
+                    _buildingsLoaded = true;
+                }
+                return _buildings;
+            }
+        }
+    }
+
+    /// <summary>Tests: use these outlines (null = none) instead of the file.</summary>
+    internal void SetBuildings(BuildingOutlines? outlines)
+    {
+        lock (_warnings) { _buildings = outlines; _buildingsLoaded = true; }
+    }
+
     private NavData(NavDataLocation location)
     {
         Location = location;

@@ -62,6 +62,7 @@ internal sealed class TripEmitter
             Avoid = circles,
             WallClearance = o.ClearanceM,
             SnapRadius = o.SnapRadiusM,
+            AvoidBuildingFloors = o.AvoidBuildingFloors,
             Guard = DetourGuard.None,
         };
 
