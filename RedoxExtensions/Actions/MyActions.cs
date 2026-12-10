@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 
 using RedoxExtensions.Core;
-using RedoxExtensions.MagToolsInterop;
+using RedoxExtensions.UtilityBeltInterop;
 using RedoxExtensions.VirindiInterop;
 
 namespace RedoxExtensions.Actions;
@@ -18,7 +18,7 @@ public static class MyActions
     public static void FellowUsualSuspects(bool forceBuff)
     {
         // If there is already a fellow, this will harmlessly fail, no big deal.
-        MTActions.CreateFellow("X");
+        UBActions.CreateFellow("X");
 
         // We need to delay to give the fellowship a chance to be created before
         // recruiting members

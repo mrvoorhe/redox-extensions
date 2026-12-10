@@ -14,11 +14,6 @@ internal static class MTActions
         MagTools.PluginCore.Current.ProcessMTCommand(mtCommand);
     }
 
-    internal static void CreateFellow(string name)
-    {
-        MagTools.PluginCore.Current.ProcessMTCommand($"/mt fellow create {name}");
-    }
-
     internal static void QuitFellow()
     {
         try

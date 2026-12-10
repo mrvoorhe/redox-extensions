@@ -7,6 +7,7 @@ using Decal.Adapter.Wrappers;
 using RedoxExtensions.Core.Utilities;
 using RedoxExtensions.MagToolsInterop;
 using RedoxExtensions.Mine;
+using RedoxExtensions.UtilityBeltInterop;
 using RedoxExtensions.VirindiInterop;
 
 namespace RedoxExtensions.Actions;
@@ -160,8 +161,8 @@ public static class CharacterActions
         VTActions.EnableMeta();
         VTActions.StartVT();
 
-        // MagTools creates the fellowship by driving the UI over the next few frames, so do it last
-        MTActions.CreateFellow(StartMetaFellowName);
+        // Not MagTools' "/mt fellow create": it drives the UI, and often created nothing, without an error
+        UBActions.CreateFellow(StartMetaFellowName);
 
         Continuations.DelayedContinuation.ContinueAfterDelayOnGameThread(
             messageState => RunStartMetaStage("fellow message", () => TellActions.TellNativeFellow(StartMetaFellowMessage)),
