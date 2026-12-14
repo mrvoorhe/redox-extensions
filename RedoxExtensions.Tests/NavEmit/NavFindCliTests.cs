@@ -29,7 +29,10 @@ public class NavFindCliTests
               {"id": 1, "name": "Rexford", "type": "Town", "cell": "00000001", "place": "outdoor", "ns": -101.55, "ew": -101.55},
               {"id": 2, "name": "Wexley the Smith", "type": "Vendor", "cell": "00000001", "place": "outdoor", "ns": -101.5, "ew": -101.6},
               {"id": 3, "name": "Guard", "type": "NPC", "cell": "00000001", "place": "outdoor", "ns": -101.9, "ew": -101.9},
-              {"id": 4, "name": "Guard", "type": "NPC", "cell": "00000001", "place": "outdoor", "ns": -101.3, "ew": -101.3}
+              {"id": 4, "name": "Guard", "type": "NPC", "cell": "00000001", "place": "outdoor", "ns": -101.3, "ew": -101.3},
+              {"id": 5, "name": "Hall of Deeps", "type": "Portal", "cell": "00000002", "place": "outdoor", "ns": -101.4, "ew": -101.4,
+               "quest": true, "dest": {"cell": "01E90100", "place": "dungeon", "name": "Deeps"}},
+              {"id": 6, "name": "Brannoc the Deepkeeper", "type": "NPC", "cell": "01E901AD", "place": "dungeon"}
             ]}
             """);
         _overlay = Path.Combine(Path.GetDirectoryName(_world.Dir)!, "overlay-" + Guid.NewGuid().ToString("N"));
@@ -74,6 +77,23 @@ public class NavFindCliTests
 
         var smith = Run("nav", "find", "smith", "--type", "vendor");
         Assert.That(JsonNode.Parse(smith.Out)!["matches"]![0]!["layer"]!.GetValue<string>(), Is.EqualTo("base"));
+    }
+
+    [Test]
+    public void FindGivesTheWayIntoADungeonPlace()
+    {
+        var run = Run("nav", "find", "brannoc");
+
+        Assert.That(run.Exit, Is.EqualTo(Cli.ExitOk), run.Err);
+        var m = JsonNode.Parse(run.Out)!["matches"]![0]!;
+        Assert.That(m["place"]!.GetValue<string>(), Is.EqualTo("dungeon"));
+        Assert.That(m["goTo"]!.GetValue<string>(), Does.StartWith("-101.40000 -101.40000 --mesh").And.EndWith("--into-portal"));
+        var inside = m["inside"]!;
+        Assert.That(inside["landblock"]!.GetValue<string>(), Is.EqualTo("01E9"));
+        Assert.That(inside["cell"]!.GetValue<string>(), Is.EqualTo("01E901AD"));
+        Assert.That(inside["entrance"]!["name"]!.GetValue<string>(), Is.EqualTo("Hall of Deeps"));
+        Assert.That(inside["entrance"]!["destCell"]!.GetValue<string>(), Is.EqualTo("01E90100"));
+        Assert.That(inside["entrance"]!["quest"]!.GetValue<bool>(), Is.True);
     }
 
     [Test]

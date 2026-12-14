@@ -169,15 +169,84 @@ public partial class Cli
             using var client = Connect(instance, DefaultWaitTimeoutMs);
             var clock = Stopwatch.StartNew();
             var steerer = new KeySteerer(new BridgeKeys(client), forward, turnLeft, turnRight, clock);
-            var walker = new MeshWalker(data, data.CreatePlanner(), new BridgePoses(this, client), steerer, new RealWalkClock(clock),
-                options, () => this._moveCancelled,
-                new BridgeWorld(client), new BridgeCommands(client), planOnly ? null : LearnedLogFor(location, data.SetId));
-            var goals = points.Select(p => WorldPoint.FromNav(p.Ew, p.Ns)).ToList();
-            var result = planOnly ? walker.PlanOnly(goals) : walker.Run(goals);
+            MeshWalkResult Walk(MeshWalkOptions o, List<(double Ew, double Ns)> pts)
+            {
+                var walker = new MeshWalker(data, data.CreatePlanner(), new BridgePoses(this, client), steerer, new RealWalkClock(clock),
+                    o, () => this._moveCancelled,
+                    new BridgeWorld(client), new BridgeCommands(client), planOnly ? null : LearnedLogFor(location, data.SetId));
+                var goals = pts.Select(p => WorldPoint.FromNav(p.Ew, p.Ns)).ToList();
+                return planOnly ? walker.PlanOnly(goals) : walker.Run(goals);
+            }
+
+            JsonObject entrance = null;
+            var inside = this._goToInside;
+            if (inside != null)
+            {
+                if (!this.TryReadPose(client, out var here, out var poseExit))
+                    return poseExit;
+                if (Cells.Landblock(here.Landcell) != inside.Inside.Landblock)
+                {
+                    var into = Walk(options, points);
+                    if (into.Start == null)
+                        return into.BridgeExit ?? ExitFailed;
+                    entrance = MeshResultJson(into, data, location, points);
+                    if (planOnly || into.Outcome != "teleported" || into.Cancelled)
+                    {
+                        entrance["inside"] = InsideJson(inside, planOnly ? "after the portal" : "not reached: the portal walk didn't end in a teleport");
+                        this.WriteJson(entrance);
+                        foreach (var warning in into.Warnings)
+                            this._err.WriteLine(warning);
+                        if (into.Refusal != null)
+                            return this.Report(into.Refusal);
+                        this.ReportMeshOutcome(into, points.Count);
+                        return planOnly && into.Legs.All(l => l.Outcome == "planned" && l.Plan.Status == PathStatus.Ok) ? ExitOk : ExitFailed;
+                    }
+
+                    if (!this.WaitForLandblock(client, inside.Inside.Landblock, out var landed))
+                    {
+                        entrance["inside"] = InsideJson(inside, landed == null ? "the bridge stopped answering after the teleport"
+                            : $"the portal took you to cell {landed.Landcell:X8}, not into landblock {inside.Inside.Landblock:X4}");
+                        this.WriteJson(entrance);
+                        this._err.WriteLine($"{inside.Inside.Entrance.Name.Trim()} didn't take you into {inside.Name.Trim()}'s dungeon");
+                        return ExitFailed;
+                    }
+                }
+
+                CellPos spot;
+                try
+                {
+                    spot = InsideSpot(inside);
+                }
+                catch (Exception e) when (e is PlaceSearchException or NavDataException)
+                {
+                    this._err.WriteLine(e.Message);
+                    return e is NavDataException ? ExitNoData : ExitFailed;
+                }
+
+                var nav = spot.ToNav();
+                points = new List<(double Ew, double Ns)> { (nav.Ew, nav.Ns) };
+                parsed.Remove("into-portal");
+                parsed.Set("goal-cell", spot.Landcell.ToString("X8"));
+                parsed.Set("z", nav.ZNav.ToString("R", CultureInfo.InvariantCulture));
+                if (!this.TryParseMeshOptions(parsed, radius, stuckMs, out options, out error))
+                {
+                    this._err.WriteLine(error);
+                    return ExitUsage;
+                }
+            }
+
+            var result = Walk(options, points);
             if (result.Start == null)
                 return result.BridgeExit ?? ExitFailed;
 
-            this.WriteJson(MeshResultJson(result, data, location, points));
+            var resultJson = MeshResultJson(result, data, location, points);
+            if (inside != null)
+            {
+                resultJson["inside"] = InsideJson(inside, null);
+                resultJson["entrance"] = entrance;
+            }
+
+            this.WriteJson(resultJson);
             foreach (var warning in result.Warnings)
                 this._err.WriteLine(warning);
             if (result.Refusal != null)
@@ -192,6 +261,38 @@ public partial class Cli
             return result.Succeeded ? ExitOk : ExitFailed;
         }
     }
+
+    private static JsonObject InsideJson(PlaceMatch m, string note) => new()
+    {
+        ["name"] = m.Name.Trim(),
+        ["landblock"] = m.Inside.Landblock.ToString("X4"),
+        ["cell"] = m.Inside.Landcell.ToString("X8"),
+        ["entrance"] = m.Inside.Entrance.Name.Trim(),
+        ["note"] = note,
+    };
+
+    /// <summary>After a teleport: polls the pose until two reads in a row are in <paramref name="landblock"/>, for up to
+    /// <see cref="LandingWaitMs"/>.  False with the last pose (null when the bridge stopped answering) when it never is.</summary>
+    private bool WaitForLandblock(BridgeClient client, ushort landblock, out Pose last)
+    {
+        last = null;
+        var inside = 0;
+        for (var waited = 0; waited <= LandingWaitMs; waited += LandingPollMs)
+        {
+            if (!this.TryReadPose(client, out var pose, out _))
+                return false;
+            last = pose;
+            inside = Cells.Landblock(pose.Landcell) == landblock ? inside + 1 : 0;
+            if (inside >= 2)
+                return true;
+            System.Threading.Thread.Sleep(LandingPollMs);
+        }
+
+        return false;
+    }
+
+    private const int LandingWaitMs = 15000;
+    private const int LandingPollMs = 500;
 
     /// <summary>The learned layer's log, or null with --no-learned, useLearned false, or no mono root.</summary>
     internal static LearnedLog LearnedLogFor(NavDataLocation location, string setId = null)

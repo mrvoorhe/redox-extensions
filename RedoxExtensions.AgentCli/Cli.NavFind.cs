@@ -19,6 +19,9 @@ public partial class Cli
 {
     private const string PlacePrefix = "place:";
 
+    /// <summary>go to --mesh place:&lt;name&gt; for a place inside a dungeon: the walk goes into the portal, then on to it.</summary>
+    private PlaceMatch? _goToInside;
+
     private NavAtlas NavLoadAtlas(Arguments parsed)
     {
         var location = this.NavResolve(parsed, out var why);
@@ -94,7 +97,7 @@ public partial class Cli
             ["ns"] = J(nav.Ns, 5),
             ["navZ"] = J(nav.ZNav, 5),
             ["cell"] = l.Cell?.Landcell.ToString("X8") ?? l.CellId,
-            ["place"] = l.Place ?? (l.Cell is { } c ? (c.IsIndoor ? "indoor" : "outdoor") : null),
+            ["place"] = m.Inside != null ? "dungeon" : l.Place ?? (l.Cell is { } c ? (c.IsIndoor ? "indoor" : "outdoor") : null),
             ["distance"] = m.Distance is { } d ? J(d, 1) : null,
             ["guid"] = l.Guid,
             ["guidHex"] = l.Guid is { } g ? "0x" + ((uint)g).ToString("X8") : null,
@@ -108,14 +111,39 @@ public partial class Cli
             json["z"] = J(cell.Z, 2);
         }
 
+        if (m.Inside is { } inside)
+        {
+            var e = inside.Entrance;
+            json["inside"] = new JsonObject
+            {
+                ["landblock"] = inside.Landblock.ToString("X4"),
+                ["cell"] = inside.Landcell.ToString("X8"),
+                ["entrance"] = new JsonObject
+                {
+                    ["name"] = e.Name,
+                    ["ew"] = J(nav.Ew, 5),
+                    ["ns"] = J(nav.Ns, 5),
+                    ["cell"] = e.CellId,
+                    ["destCell"] = e.DestCellId,
+                    ["quest"] = e.Quest,
+                    ["minLevel"] = e.MinLevel > 0 ? e.MinLevel : null,
+                    ["maxLevel"] = e.MaxLevel > 0 ? e.MaxLevel : null,
+                },
+                ["next"] = $"rectl go to --mesh \"place:{l.Name.Trim()}\" walks into the portal and on to it",
+            };
+        }
+
         return json;
     }
 
-    /// <summary>The arguments for rectl go to that walk to the place: <c>ew ns --mesh</c>, plus the floor and cell indoors.</summary>
+    /// <summary>The arguments for rectl go to that walk to the place: <c>ew ns --mesh</c>, plus the floor and cell indoors.
+    /// For a place inside a dungeon, the walk into its portal.</summary>
     private static string GoToArgs(PlaceMatch m)
     {
         var nav = m.Point.ToNav();
         var text = string.Create(CultureInfo.InvariantCulture, $"{nav.Ew:F5} {nav.Ns:F5} --mesh");
+        if (m.Inside != null)
+            return text + " --into-portal";
         if (m.IndoorCell is { } c)
             text += string.Create(CultureInfo.InvariantCulture, $" --z {nav.ZNav:F5} --goal-cell {c.Landcell:X8}");
         return text;
@@ -153,7 +181,7 @@ public partial class Cli
             var m = this.ResolvePlace(parsed, rest[i], ref atlas);
             var end = places.Count == 2 ? (i == places[0].i ? "from" : "to") : (i == 0 ? "from" : "to");
             this._err.WriteLine($"{end}: {PlaceSearch.Describe(m)}");
-            if (m.IndoorCell is { } c)
+            if ((m.Inside != null ? InsideSpot(m) : m.IndoorCell) is { } c)
             {
                 parsed.Set(end + "-cell", string.Create(CultureInfo.InvariantCulture, $"{c.Landcell:X8} {c.X} {c.Y} {c.Z}"));
                 continue;
@@ -169,7 +197,21 @@ public partial class Cli
         return true;
     }
 
-    /// <summary>go to --mesh place:&lt;name&gt;: the last point may be a place; indoors it also sets --z and --goal-cell.</summary>
+    /// <summary>Where to walk to for a place inside a dungeon: its own spot when the record has one, else the most open
+    /// spot of its cell (the AC client dats).</summary>
+    internal static CellPos InsideSpot(PlaceMatch m)
+    {
+        var inside = m.Inside!;
+        if (inside.At is { } at)
+            return at;
+        if (IndoorPlanners.Current is not { } planner)
+            throw new NavDataException($"{PlaceSearch.Describe(m)}: the Atlas has only its cell, and the AC client dats aren't found to place it in the cell (--ac <dir>)");
+        return planner.StandIn(inside.Landcell)
+               ?? throw new PlaceSearchException($"{PlaceSearch.Describe(m)}: cell {inside.Landcell:X8} has no floor in the dats", new[] { m });
+    }
+
+    /// <summary>go to --mesh place:&lt;name&gt;: the last point may be a place; indoors it also sets --z and --goal-cell.
+    /// Inside a dungeon it goes to the portal in with --into-portal, and the walk carries on inside (<see cref="_goToInside"/>).</summary>
     private void ExpandGoToPlace(Arguments parsed)
     {
         var at = parsed.Positionals.FindIndex(IsPlace);
@@ -183,6 +225,15 @@ public partial class Cli
         var nav = m.Point.ToNav();
         parsed.Positionals[at] = nav.Ew.ToString("R", CultureInfo.InvariantCulture);
         parsed.Positionals.Insert(at + 1, nav.Ns.ToString("R", CultureInfo.InvariantCulture));
+        if (m.Inside != null)
+        {
+            if (at != 1)
+                throw new ArgumentException("place:<name> inside a dungeon goes alone: rectl go to --mesh place:<name>");
+            parsed.Set("into-portal", "");
+            this._goToInside = m;
+            return;
+        }
+
         if (m.IndoorCell is { } c)
         {
             if (!parsed.Has("z"))

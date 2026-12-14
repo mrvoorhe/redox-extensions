@@ -73,6 +73,8 @@ public class MeshWalkerIndoorTests
             return new CellPos(Room, p.X, p.Y, p.HasZ ? p.Z : 0);
         }
 
+        public CellPos? StandIn(uint landcell) => null;
+
         public IReadOnlyList<(CellPos Inside, WorldPoint Outside)> OutdoorExits(ushort landblock) => Array.Empty<(CellPos, WorldPoint)>();
 
         public DoorwayRef? DoorwayNear(ushort landblock, WorldPoint p, double maxMeters)

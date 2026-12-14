@@ -15,6 +15,11 @@ public interface IIndoorPlanner
 
     CellPos? Locate(WorldPoint p, ushort? landblockHint, out bool ambiguous);
 
+    /// <summary>Where to stand in <paramref name="landcell"/> when only the cell is known (an Atlas place inside a
+    /// dungeon): its most open floor spot that can be walked onto from the cells around it (not the raised floor behind a
+    /// bar), the one nearest the middle of those on a tie.  Null when the cell has no floor or no data.</summary>
+    CellPos? StandIn(uint landcell);
+
     /// <summary>The building doorways to outdoors in a landblock: a point just inside and one just outside each.</summary>
     IReadOnlyList<(CellPos Inside, WorldPoint Outside)> OutdoorExits(ushort landblock);
 

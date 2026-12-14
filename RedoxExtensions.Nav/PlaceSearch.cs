@@ -2,16 +2,29 @@ using System.Text.RegularExpressions;
 
 namespace RedoxExtensions.Nav;
 
+/// <summary>
+/// A place inside a dungeon, and the way in: the open portal on the map that leads into its landblock (Entrance.PortalInto).
+/// <paramref name="At"/> is the place's own spot when the record has x/y/z (an Observer sighting); the base Atlas gives only the cell.
+/// </summary>
+public sealed record DungeonInside(uint Landcell, CellPos? At, MapPortal Entrance)
+{
+    public ushort Landblock => Cells.Landblock(Landcell);
+}
+
 /// <summary>One place found by name in the merged Atlas.</summary>
-/// <param name="Point">Where it is: the cell position when the record has one (it carries the floor), else its map spot.</param>
+/// <param name="Point">Where it is: the cell position when the record has one (it carries the floor), else its map spot.
+/// For a place inside a dungeon, its entrance portal (<see cref="Inside"/>).</param>
 /// <param name="Distance">Metres from <c>near</c> on the map, when a near point was given.</param>
 /// <param name="Exact">The name equals the query (case, surrounding spaces and repeated spaces ignored).</param>
 public sealed record PlaceMatch(MapLocation Location, WorldPoint Point, double? Distance, bool Exact)
 {
     public string Name => Location.Name;
 
-    /// <summary>The indoor cell position, when the place is inside a building or dungeon and the record has x/y/z.</summary>
-    public CellPos? IndoorCell => Location.Cell is { IsIndoor: true } c ? c : null;
+    /// <summary>Set when the place is inside a dungeon: <see cref="Point"/> is then the portal in.</summary>
+    public DungeonInside? Inside { get; init; }
+
+    /// <summary>The indoor cell position, when the place is inside a building and the record has x/y/z.</summary>
+    public CellPos? IndoorCell => Inside == null && Location.Cell is { IsIndoor: true } c ? c : null;
 }
 
 public sealed class PlaceSearchException : Exception
@@ -40,9 +53,13 @@ public static class PlaceSearch
     /// <summary>
     /// Every place whose name contains <paramref name="query"/>, exact names first, then nearest to <paramref name="near"/>,
     /// then by name.  <paramref name="type"/> filters on the Atlas type (NPC, Vendor, Portal, Town, ...), case-insensitive.
-    /// Records with no position are skipped.
+    /// A place inside a dungeon is found at its portal in (<see cref="PlaceMatch.Inside"/>).  Records with no position,
+    /// and dungeon places no open portal on the map leads to, are skipped.
     /// </summary>
-    public static IReadOnlyList<PlaceMatch> Find(NavAtlas atlas, string query, string? type = null, WorldPoint? near = null)
+    public static IReadOnlyList<PlaceMatch> Find(NavAtlas atlas, string query, string? type = null, WorldPoint? near = null) =>
+        Find(atlas, query, type, near, null);
+
+    private static IReadOnlyList<PlaceMatch> Find(NavAtlas atlas, string query, string? type, WorldPoint? near, List<MapLocation>? shut)
     {
         var q = Key(query);
         if (q.Length == 0)
@@ -55,6 +72,19 @@ public static class PlaceSearch
             var name = Key(l.Name);
             if (!name.Contains(q, StringComparison.Ordinal))
                 continue;
+            if (DungeonCell(atlas, l) is { } cell)
+            {
+                if (PortalInto(atlas, Cells.Landblock(cell), near) is not { } portal)
+                {
+                    shut?.Add(l);
+                    continue;
+                }
+
+                var inside = new DungeonInside(cell, l.Cell is { } at && at.Landcell == cell ? at : null, portal);
+                list.Add(new PlaceMatch(l, portal.At, near is { } n0 ? portal.At.FlatDistanceTo(n0) : null, name == q) { Inside = inside });
+                continue;
+            }
+
             if (PointOf(l) is not { } p)
                 continue;
             list.Add(new PlaceMatch(l, p, near is { } n ? p.FlatDistanceTo(n) : null, name == q));
@@ -74,9 +104,12 @@ public static class PlaceSearch
     /// </summary>
     public static PlaceMatch Resolve(NavAtlas atlas, string query, string? type = null, WorldPoint? near = null)
     {
-        var all = Find(atlas, query, type, near);
+        var shut = new List<MapLocation>();
+        var all = Find(atlas, query, type, near, shut);
         if (all.Count == 0)
-            throw new PlaceSearchException($"place '{query.Trim()}' not found in the Atlas", all);
+            throw new PlaceSearchException(shut.Count > 0
+                ? $"place '{query.Trim()}' is inside a dungeon ({string.Join(", ", shut.Take(4).Select(l => $"\"{l.Name.Trim()}\" in cell {l.CellId ?? l.Cell?.Landcell.ToString("X8")}"))}), and no open portal on the map leads there"
+                : $"place '{query.Trim()}' not found in the Atlas", all);
         var pool = all.Any(m => m.Exact) ? all.Where(m => m.Exact).ToList() : all.ToList();
         var distinct = new List<PlaceMatch>();
         foreach (var m in pool.OrderByDescending(m => m.Location.Cell != null))
@@ -94,9 +127,47 @@ public static class PlaceSearch
 
     public static WorldPoint? PointOf(MapLocation l) => l.Cell?.ToWorld() ?? l.At;
 
+    /// <summary>The cell of a person or place inside a dungeon (Atlas.FindInside): not a portal or the dungeon itself
+    /// (those are ways in), with no map position, in an indoor cell of a dungeon landblock.  Null for anything else.</summary>
+    public static uint? DungeonCell(NavAtlas atlas, MapLocation l)
+    {
+        if (l.At != null && !l.CellOnly || l.Type.Equals("Portal", StringComparison.Ordinal) || l.Type.Equals("Dungeon", StringComparison.Ordinal))
+            return null;
+        if (NavAtlas.CellOfId(l.Cell?.Landcell, l.CellId) is not { } cell || !Cells.IsIndoor(cell))
+            return null;
+        return atlas.IsDungeonLandblock(Cells.Landblock(cell)) ? cell : null;
+    }
+
+    /// <summary>
+    /// The portal on the map that leads into <paramref name="landblock"/> (Entrance.PortalInto): open, not destroyed, one
+    /// that needs no quest first when there is a choice, then the nearest to <paramref name="near"/>.  Null when none does.
+    /// </summary>
+    public static MapPortal? PortalInto(NavAtlas atlas, ushort landblock, WorldPoint? near)
+    {
+        MapPortal? best = null;
+        var bestD = double.MaxValue;
+        foreach (var p in atlas.Portals)
+        {
+            if (p.Closed || p.Destination != null || RynthCore.Plugin.RynthNav.Entrance.IsDestroyed(p.Name))
+                continue;
+            if (NavAtlas.CellOfId(null, p.DestCellId) is not { } dest || Cells.Landblock(dest) != landblock)
+                continue;
+            var d = near is { } n ? p.At.FlatDistanceTo(n) : 0;
+            if (best != null && (p.Quest && !best.Quest || p.Quest == best.Quest && d >= bestD))
+                continue;
+            best = p;
+            bestD = d;
+        }
+
+        return best;
+    }
+
     public static string Describe(PlaceMatch m)
     {
         var nav = m.Point.ToNav();
+        if (m.Inside is { } inside)
+            return FormattableString.Invariant(
+                $"\"{m.Name.Trim()}\" ({m.Location.Type}, inside dungeon {inside.Landblock:X4} cell {inside.Landcell:X8}, through \"{inside.Entrance.Name.Trim()}\" at {Math.Abs(nav.Ns):0.00}{(nav.Ns >= 0 ? "N" : "S")} {Math.Abs(nav.Ew):0.00}{(nav.Ew >= 0 ? "E" : "W")}, {m.Location.Layer})");
         return FormattableString.Invariant(
             $"\"{m.Name.Trim()}\" ({m.Location.Type}, {Math.Abs(nav.Ns):0.00}{(nav.Ns >= 0 ? "N" : "S")} {Math.Abs(nav.Ew):0.00}{(nav.Ew >= 0 ? "E" : "W")}, {m.Location.Layer})");
     }

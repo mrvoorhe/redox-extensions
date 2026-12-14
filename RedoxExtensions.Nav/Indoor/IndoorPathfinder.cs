@@ -155,6 +155,53 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
         return hits.Count > 0 ? hits[0].At : p.ToOutdoorCell();
     }
 
+    public CellPos? StandIn(uint landcell)
+    {
+        if (!Cells.IsIndoor(landcell) || World(Cells.Landblock(landcell)) is not { } w || !w.Cells.TryGetValue(landcell, out var c) || c.Floors.Count == 0)
+            return null;
+        lock (w)
+        {
+            var near = Ring(w, new[] { landcell }, 1);
+            w.EnsureSolids(Ring(w, near, 1));
+            var g = new NavGrid(w, near, 0.5f);
+            var reached = new bool[g.Count];
+            var queue = new Queue<int>();
+            for (var i = 0; i < g.Count; i++)
+            {
+                if (g.CellId[i] != landcell && g.Clear[i] >= w.AgentRadius)
+                {
+                    reached[i] = true;
+                    queue.Enqueue(i);
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                var n = queue.Dequeue();
+                for (var k = g.NbrStart[n]; k < g.NbrStart[n + 1]; k++)
+                {
+                    var m = g.Nbr[k];
+                    if (reached[m] || g.Clear[m] < w.AgentRadius)
+                        continue;
+                    reached[m] = true;
+                    queue.Enqueue(m);
+                }
+            }
+
+            var mine = Enumerable.Range(0, g.Count).Where(i => g.CellId[i] == landcell).ToList();
+            var walkable = mine.Where(i => reached[i]).ToList();
+            var pool = walkable.Count > 0 ? walkable : mine;
+            if (pool.Count == 0)
+                return null;
+            float mx = pool.Average(i => g.X[i]), my = pool.Average(i => g.Y[i]);
+            var best = pool
+                .OrderByDescending(i => MathF.Round(g.Clear[i] * 4) / 4)
+                .ThenBy(i => (g.X[i] - mx) * (g.X[i] - mx) + (g.Y[i] - my) * (g.Y[i] - my))
+                .First();
+            return new CellPos(landcell, g.X[best], g.Y[best], g.Z[best]);
+        }
+    }
+
     public sealed record LocateHit(CellPos At, double Dz, bool Snapped);
 
     /// <summary>Every dungeon (or building) cell floor at p, best first: the hint, then the smallest |dz|.</summary>

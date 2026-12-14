@@ -13,6 +13,13 @@ public sealed record MapPortal(WorldPoint At, CellPos? Cell, string Name, WorldP
 {
     /// <summary>The record's cell as 8 hex digits, also when it has no x/y (<see cref="Cell"/> then stays null).</summary>
     public string? CellId { get; init; }
+
+    /// <summary>Where it takes you, as 8 hex digits, also when that is inside a dungeon (<see cref="Destination"/> then stays null).</summary>
+    public string? DestCellId { get; init; }
+
+    public bool Quest { get; init; }
+
+    public bool Closed { get; init; }
 }
 
 public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellPos? Cell, string Layer, string? OpId)
@@ -21,6 +28,10 @@ public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellP
     public string? CellId { get; init; }
 
     public string? Place { get; init; }
+
+    /// <summary>True when <see cref="At"/> comes only from x/y in an indoor cell (an Observer sighting with no map
+    /// coordinates): right for a building, but a dungeon's cells have their own coordinates, so it isn't on the map.</summary>
+    public bool CellOnly { get; init; }
 
     /// <summary>The object id of a fixed object (an observed entry's <c>guid</c>): <c>/ub usel</c> takes it in place of the name.</summary>
     public long? Guid { get; init; }
@@ -584,13 +595,52 @@ public sealed class NavAtlas
             if (at == null || !l.Type.Equals("Portal", StringComparison.Ordinal))
                 continue;
             WorldPoint? destination = l.HasDest && l.DestOnMap ? WorldPoint.FromNav(l.DestEw, l.DestNs) : null;
-            portals.Add(new MapPortal(at.Value, null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null) { CellId = l.Cell });
+            portals.Add(new MapPortal(at.Value, null, l.Name, destination, l.MinLevel, l.MaxLevel, "base", null)
+            {
+                CellId = l.Cell, DestCellId = l.HasDest && l.DestCell.Length > 0 ? l.DestCell : null, Quest = l.Quest, Closed = l.Closed,
+            });
         }
 
         return (portals, locations);
     }
 
     internal static IEnumerable<string> Sections => TownNetSections;
+
+    private HashSet<ushort>? _dungeonLandblocks;
+
+    /// <summary>
+    /// A landblock that is a dungeon: it has places in dungeon cells, or a portal on the map leads into it, and no place
+    /// of it is on the map (Atlas.DungeonLandblocks).  A dungeon's cells have their own coordinates, so a place in one
+    /// has no world position: you get in through a portal.
+    /// </summary>
+    public bool IsDungeonLandblock(ushort landblock)
+    {
+        if (_dungeonLandblocks == null)
+        {
+            var dungeon = new HashSet<ushort>();
+            var map = new HashSet<ushort>();
+            foreach (var l in Locations)
+            {
+                if (CellOfId(l.Cell?.Landcell, l.CellId) is not { } cell)
+                    continue;
+                if (l.At != null && !l.CellOnly)
+                    map.Add(Cells.Landblock(cell));
+                else if (l.At == null && string.Equals(l.Place, "dungeon", StringComparison.Ordinal))
+                    dungeon.Add(Cells.Landblock(cell));
+            }
+
+            foreach (var p in Portals)
+                if (p.Destination == null && CellOfId(null, p.DestCellId) is { } dest && Cells.IsIndoor(dest))
+                    dungeon.Add(Cells.Landblock(dest));
+            dungeon.ExceptWith(map);
+            _dungeonLandblocks = dungeon;
+        }
+
+        return _dungeonLandblocks.Contains(landblock);
+    }
+
+    internal static uint? CellOfId(uint? cell, string? id) =>
+        cell ?? (id is { Length: 8 } && uint.TryParse(id, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var c) ? c : null);
 }
 
 internal static class AtlasMerge
@@ -677,8 +727,22 @@ internal static class AtlasMerge
                     ["name"] = l.Name, ["type"] = l.Type, ["cell"] = l.Cell, ["ns"] = l.Ns, ["ew"] = l.Ew,
                     ["wcid"] = (double)l.Wcid, ["minLevel"] = l.MinLevel, ["maxLevel"] = l.MaxLevel, ["_onmap"] = l.OnMap,
                 };
-                if (l.HasDest && l.DestOnMap)
-                    r["dest"] = new JsonObject { ["ns"] = l.DestNs, ["ew"] = l.DestEw };
+                if (l.Place.Length > 0)
+                    r["place"] = l.Place;
+                if (l.Quest)
+                    r["quest"] = true;
+                if (l.Closed)
+                    r["closed"] = true;
+                if (l.HasDest)
+                {
+                    var dest = new JsonObject();
+                    if (l.DestCell.Length > 0)
+                        dest["cell"] = l.DestCell;
+                    if (l.DestOnMap)
+                        (dest["ns"], dest["ew"]) = (l.DestNs, l.DestEw);
+                    r["dest"] = dest;
+                }
+
                 recs.Add(r);
             }
         }
@@ -703,7 +767,10 @@ internal static class AtlasMerge
                 (int)(NavOverlay.Num(r["minLevel"]) ?? 0), (int)(NavOverlay.Num(r["maxLevel"]) ?? 0), LayerOf(r), NavOverlay.Str(r["_op"]),
                 NavOverlay.Str(r["spawnGroup"]),
                 r["tags"] is JsonArray tags ? tags.Select(t => NavOverlay.Str(t) ?? "").Where(t => t.Length > 0).ToList() : null)
-            { CellId = NavOverlay.Str(r["cell"]) });
+            {
+                CellId = NavOverlay.Str(r["cell"]), DestCellId = r["dest"] is JsonObject dc ? NavOverlay.Str(dc["cell"]) : null,
+                Quest = r["quest"]?.GetValueKind() == JsonValueKind.True, Closed = r["closed"]?.GetValueKind() == JsonValueKind.True,
+            });
         }
 
         return portals;
@@ -714,6 +781,7 @@ internal static class AtlasMerge
             OnMap(r) ? WorldOf(r) : null, CellOf(r), LayerOf(r), NavOverlay.Str(r["_op"]))
         {
             CellId = NavOverlay.Str(r["cell"]), Place = NavOverlay.Str(r["place"]),
+            CellOnly = OnMap(r) && CellOf(r) is { IsIndoor: true } && (NavOverlay.Num(r["ns"]) == null || NavOverlay.Num(r["ew"]) == null),
             Guid = NavOverlay.Num(r["guid"]) is { } g ? (long)g : null,
             Confidence = NavOverlay.Str(r["_confidence"]), Seen = NavOverlay.Str(r["_seen"]),
         }).ToList();

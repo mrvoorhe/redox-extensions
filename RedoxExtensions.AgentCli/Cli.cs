@@ -1007,6 +1007,8 @@ public partial class Cli
         /// <summary>Sets an option after parsing (a place: point expands into --to-cell, --z, --goal-cell).</summary>
         public void Set(string name, string value) => this._options[name] = value;
 
+        public void Remove(string name) => this._options.Remove(name);
+
         public int? GetInt(string name) => this.Get(name) is { } v ? int.TryParse(v, out var i) ? i : throw new ArgumentException($"--{name} must be a number") : null;
 
         public long? GetLong(string name) => this.Get(name) is { } v ? long.TryParse(v, out var l) ? l : throw new ArgumentException($"--{name} must be a number") : null;
