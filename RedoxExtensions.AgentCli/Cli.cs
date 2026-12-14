@@ -146,7 +146,9 @@ public partial class Cli
                                        Places in the merged Atlas (every layer, observed files included) whose
                                        name contains <name> (case, spaces, apostrophes, hyphens ignored): position,
                                        cell, layer, confidence, last seen, object id (guid) and the go to args.
-                                       --wait reloads until a match shows up.  Exit 1 if none.
+                                       A place inside a dungeon is listed at the open map portal into it (no quest
+                                       first, then nearest --near), with an "inside" block (landblock, cell,
+                                       entrance).  --wait reloads until a match shows up.  Exit 1 if none.
           nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--fresh] [--format json|walkto]
                                        Stops that bring every part of the area within sight range (the client
                                        gets every NPC, door and portal there, indoors included), ordered from
@@ -155,8 +157,11 @@ public partial class Cli
                                        learned/<server>/coverage.json) unless --fresh.
           A point can be place:<name> (quoted if it has spaces) in nav path and as go to --mesh's last point:
                                        the Atlas place of that name; indoors it sets the cell, --z and
-                                       --goal-cell.  Several matches fail unless --near <ew>,<ns> picks one
-                                       (--place-type narrows by type).
+                                       --goal-cell.  Inside a dungeon, go to --mesh place:<name> (alone) walks
+                                       into the portal, waits to land, then walks on inside (to the place's own
+                                       spot, else the most open reachable floor of its cell; needs the dats), and
+                                       skips the portal when you're already in that dungeon.  Several matches fail
+                                       unless --near <ew>,<ns> picks one (--place-type narrows by type).
           nav info <ew> <ns> | <landblock hex>
                                        Tile kind, floors, wall distance and nearest portals at a point
           nav path --from-cell <landcell> <x> <y> <z> --to-cell <landcell> <x> <y> <z> (or nav points for either end)
