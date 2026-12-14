@@ -65,6 +65,29 @@ internal static class Entrance
     }
 
     /// <summary>
+    /// A portal on the map that leads into landblock <paramref name="lb"/> (a dungeon): the nearest open one,
+    /// one that needs no quest first when there is a choice; never a destroyed one. Null when none does.
+    /// For a go to someone inside that dungeon (Atlas.FindInside).
+    /// </summary>
+    public static AtlasLocation? PortalInto(Atlas atlas, uint lb, bool hasPos, double ns, double ew)
+    {
+        AtlasLocation? best = null;
+        double bestD = double.MaxValue;
+        bool bestQuest = true;
+        foreach (AtlasLocation l in atlas.Locations)
+        {
+            if (!l.OnMap || l.Closed || !l.HasDest || l.DestOnMap) continue;
+            if (!l.Type.Equals("Portal", StringComparison.Ordinal) || IsDestroyed(l.Name)) continue;
+            if (!Atlas.TryCell(l.DestCell, out uint dc) || dc >> 16 != lb) continue;
+            double d = hasPos ? NavCoords.Distance(ns, ew, l.Ns, l.Ew) : 0;
+            bool better = best == null || (bestQuest && !l.Quest) || (bestQuest == l.Quest && d < bestD);
+            if (!better) continue;
+            best = l; bestD = d; bestQuest = l.Quest;
+        }
+        return best;
+    }
+
+    /// <summary>
     /// The route, ending with walking into the portal at (<paramref name="ns"/>, <paramref name="ew"/>):
     /// a plain walk becomes one portal step; a route (portals, recalls) whose last leg walks there
     /// gets that leg turned into a portal step.
@@ -72,13 +95,17 @@ internal static class Entrance
     public static List<RouteStep> EndingInPortal(List<RouteStep>? route, double ns, double ew, string label)
     {
         var steps = route == null ? new List<RouteStep>() : new List<RouteStep>(route);
+        double estAfter = 0;   // the walk's cost, kept for the trip's time left (RouteStep.EstAfter)
         if (steps.Count > 0)
         {
             RouteStep last = steps[^1];
             if (!last.UsePortal && !last.UseRecall && !last.IsHub && NavCoords.Distance(last.Ns, last.Ew, ns, ew) < 1.0)
+            {
+                estAfter = last.EstAfter;
                 steps.RemoveAt(steps.Count - 1);
+            }
         }
-        steps.Add(new RouteStep(ns, ew, usePortal: true, useRecall: false, label));
+        steps.Add(new RouteStep(ns, ew, usePortal: true, useRecall: false, label) { EstAfter = estAfter });
         return steps;
     }
 

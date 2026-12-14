@@ -27,15 +27,40 @@ internal static class DirectPath
         if (gRef == 0)
             return r.Fail(NavPathApi.ResultNoMesh, "no navmesh at the goal");
 
+        RcVec3f crumbStart = sPt, crumbGoal = gPt;
+        bool stepped = false, steppedGoal = false;
+        HashSet<long>? sCrumb = NavPathQuery.CrumbOf(q, sRef), gCrumb = NavPathQuery.CrumbOf(q, gRef);
+        if (sCrumb != null && !sCrumb.Contains(gRef) && NavPathQuery.StepOffCrumb(q, sPt, sCrumb, plain, out var sOff) is var sNew && sNew != 0)
+        {
+            sRef = sNew;
+            sPt = sOff;
+            stepped = true;
+            r.SteppedOff = FlatUnits(crumbStart, sOff);
+        }
+
+        if (gCrumb != null && !gCrumb.Contains(sRef) && NavPathQuery.StepOffCrumb(q, gPt, gCrumb, plain, out var gOff) is var gNew && gNew != 0)
+        {
+            gRef = gNew;
+            gPt = gOff;
+            steppedGoal = true;
+            r.GoalSteppedOff = FlatUnits(crumbGoal, gOff);
+        }
+
         filter.AllowA = sRef;
         filter.AllowB = gRef;
         var bendCircles = (flags & NavPathApi.PathAvoidPortals) != 0 && circles is { Count: > 0 };
         r.Portals = bendCircles ? circles!.Count : 0;
 
         Span<long> polys = new long[NavPathQuery.MaxPolys];
-        var pc = NavPathQuery.Corridor(q, sRef, gRef, sPt, gPt, filter, plain, true, polys, out var fellBack, out var st);
+        var pc = NavPathQuery.Corridor(q, sRef, gRef, sPt, gPt, filter, plain, true, polys, out var fellBack, out var st, out _);
         r.Polys = pc;
         r.FellBack = fellBack;
+        if (!fellBack && pc > 0 && polys[pc - 1] == gRef && circles is { Count: > 0 }
+            && TakePlainIfClear(q, sRef, gRef, sPt, gPt, plain, filter, circles, polys, ref pc, ref st))
+        {
+            r.Polys = pc;
+            r.PlainClear = true;
+        }
         if (st.Failed() || pc == 0)
             return r.Fail(NavPathApi.ResultNoPath, "no way on the navmesh");
         var partial = st.IsPartial() || polys[pc - 1] != gRef;
@@ -98,6 +123,11 @@ internal static class DirectPath
 
         if ((flags & NavPathApi.PathWallClearance) != 0)
             r.Pushed = NavPathQuery.PushFromWalls(q, wps, wallClearance, plain, ZAt);
+        if (stepped)
+            wps.Insert(0, (crumbStart.X, crumbStart.Z));
+        var goalLeg = steppedGoal && !partial;
+        if (goalLeg)
+            wps.Add((crumbGoal.X, crumbGoal.Z));
 
         var limit = Math.Max(2, maxCorners);
         if (wps.Count > limit)
@@ -107,6 +137,7 @@ internal static class DirectPath
             wps.RemoveRange(limit, wps.Count - limit);
             partial = true;
             r.Truncated = true;
+            goalLeg = false;
         }
 
         for (var i = 0; i < wps.Count; i++)
@@ -116,6 +147,10 @@ internal static class DirectPath
             for (var k = 0; k < ox.Length && double.IsNaN(z); k++)
                 if (ox[k] == x && oy[k] == y)
                     z = oz[k];
+            if (double.IsNaN(z) && stepped && i == 0)
+                z = crumbStart.Y;
+            if (double.IsNaN(z) && goalLeg && i == wps.Count - 1)
+                z = crumbGoal.Y;
             if (double.IsNaN(z))
             {
                 var guess = ZAt(x, y);
@@ -137,4 +172,36 @@ internal static class DirectPath
         r.Code = partial ? NavPathApi.ResultPartial : NavPathApi.ResultOk;
         return r.Code;
     }
+
+    /// <summary>
+    /// <see cref="NavPathQuery.Corridor"/>'s plain-corridor check for a <see cref="KeepOutFilter"/>: the corridor that
+    /// ignores the portal circles replaces <paramref name="polys"/> when it reaches the goal, is shorter, its straight
+    /// path keeps <see cref="NavPathQuery.PlainClearMargin"/> past every circle, and every polygon on it passes the
+    /// filter's other keep-outs (avoid areas, building floors).
+    /// </summary>
+    private static bool TakePlainIfClear(DtNavMeshQuery q, long sRef, long gRef, RcVec3f sPt, RcVec3f gPt, IDtQueryFilter plain,
+                                         KeepOutFilter filter, PortalAvoid circles, Span<long> polys, ref int pc, ref DtStatus status)
+    {
+        Span<long> alt = new long[polys.Length];
+        var st = q.FindPath(sRef, gRef, sPt, gPt, plain, alt, out var apc, alt.Length);
+        if (st.Failed() || apc == 0 || alt[apc - 1] != gRef)
+            return false;
+        var nav = q.GetAttachedNavMesh();
+        var withoutCircles = filter.WithoutCircles();
+        for (var i = 0; i < apc; i++)
+        {
+            if (nav.GetTileAndPolyByRef(alt[i], out var tile, out var poly).Failed() || !withoutCircles.PassFilter(alt[i], tile, poly))
+                return false;
+        }
+
+        if (!NavPathQuery.StraightLength(q, sPt, gPt, alt[..apc], circles, out var plainLen, out var clear) || !clear
+            || !NavPathQuery.StraightLength(q, sPt, gPt, polys[..pc], null, out var roundLen, out _) || plainLen >= roundLen - 0.5)
+            return false;
+        alt[..apc].CopyTo(polys);
+        pc = apc;
+        status = st;
+        return true;
+    }
+
+    private static double FlatUnits(RcVec3f a, RcVec3f b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z));
 }

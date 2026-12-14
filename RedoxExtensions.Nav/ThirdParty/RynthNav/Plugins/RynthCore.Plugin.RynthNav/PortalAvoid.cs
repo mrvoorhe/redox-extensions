@@ -99,6 +99,17 @@ internal sealed class PortalAvoid
         return inside;
     }
 
+    /// <summary>
+    /// True when the straight line from (ax, ay) to (bx, by) passes through a circle being kept out
+    /// of (its radius + <see cref="SteerMargin"/>): another portal, or a spot the walk ran into.
+    /// </summary>
+    public bool Crosses(double ax, double ay, double bx, double by)
+    {
+        for (int i = 0; i < _spots.Count; i++)
+            if (SegmentDistance(_spots[i].X, _spots[i].Y, ax, ay, bx, by) < _spots[i].R + SteerMargin) return true;
+        return false;
+    }
+
     public static double SegmentDistance(double x, double y, double ax, double ay, double bx, double by)
     {
         double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;

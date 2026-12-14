@@ -34,6 +34,8 @@ internal sealed class AtlasRecall
     public string Name = "", In = "";
     public bool OnMap;
     public double Ns, Ew;
+    /// <summary>The cell it lands in ("" = not given): a landing in a dungeon is known by its landblock.</summary>
+    public string Cell = "";
 }
 
 internal sealed class Atlas
@@ -140,7 +142,7 @@ internal sealed class Atlas
         {
             foreach (JsonElement e in arr.EnumerateArray())
             {
-                var r = new AtlasRecall { SpellId = Int(e, "spell"), Name = Str(e, "name"), In = Str(e, "in") };
+                var r = new AtlasRecall { SpellId = Int(e, "spell"), Name = Str(e, "name"), In = Str(e, "in"), Cell = Str(e, "cell") };
                 r.OnMap = TryNum(e, "ns", out r.Ns) & TryNum(e, "ew", out r.Ew);
                 recalls.Add(r);
             }
@@ -172,6 +174,42 @@ internal sealed class Atlas
         }
         dungeon.ExceptWith(map);
         return dungeon;
+    }
+
+    /// <summary>
+    /// The best place INSIDE a dungeon for a name (2026-11-27): a person, a vendor, a lifestone or a landmark
+    /// in a dungeon cell, with no map position, whose name is the query or starts with it as whole words
+    /// ("Brannoc" for "Brannoc the Smith"). Never a portal or a dungeon (those are ways in, Entrance.cs). Ties: one
+    /// in <paramref name="hereLb"/> (the landblock you're in) first, then the exact name. Null when none answers.
+    /// The Atlas has about 3,100 such people and places; a go by their name used to say "no place on the map".
+    /// Spotted by SilentKelpie (Forgejo rynth PR #12); re-implemented here.
+    /// </summary>
+    public AtlasLocation? FindInside(string query, uint hereLb = 0)
+    {
+        string q = query.Trim();
+        if (q.Length < 3) return null;
+        AtlasLocation? best = null;
+        int bestScore = 0;
+        foreach (AtlasLocation l in Locations)
+        {
+            if (l.OnMap || !l.Place.Equals("dungeon", StringComparison.Ordinal)) continue;
+            if (l.Type.Equals("Portal", StringComparison.Ordinal) || l.Type.Equals("Dungeon", StringComparison.Ordinal)) continue;
+            if (!TryCell(l.Cell, out uint cell) || (cell & 0xFFFF) < 0x100) continue;
+            int s = l.Name.Equals(q, StringComparison.OrdinalIgnoreCase) ? 2
+                : l.Name.Length > q.Length && l.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) && !char.IsLetterOrDigit(l.Name[q.Length]) ? 1 : 0;
+            if (s == 0) continue;
+            if (hereLb != 0 && cell >> 16 == hereLb) s += 10;
+            if (s <= bestScore) continue;
+            best = l; bestScore = s;
+        }
+        return best;
+    }
+
+    /// <summary>An 8-digit hex cell ("009C0270").</summary>
+    public static bool TryCell(string text, out uint cell)
+    {
+        cell = 0;
+        return text.Length == 8 && uint.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out cell);
     }
 
     private static bool TryLandblock(string cell, out uint lb)

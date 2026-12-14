@@ -305,6 +305,8 @@ internal sealed class KeepOutFilter : IDtQueryFilter
         _areas = areas;
     }
 
+    public KeepOutFilter WithoutCircles() => new(null, _areas) { Building = Building, AllowA = AllowA, AllowB = AllowB };
+
     public bool PassFilter(long refs, DtMeshTile tile, DtPoly poly)
     {
         if (!_inner.PassFilter(refs, tile, poly))
