@@ -164,7 +164,9 @@ public static class NavRouter
             Length2D = len2,
             Length3D = len3,
             StraightDistance = corners[0].At.FlatDistanceTo(corners[^1].At),
-            MinClearance = double.IsNaN(first.MinClearance) ? second.MinClearance : first.MinClearance,
+            MinClearance = double.IsNaN(first.MinClearance) ? second.MinClearance
+                : double.IsNaN(second.MinClearance) ? first.MinClearance : Math.Min(first.MinClearance, second.MinClearance),
+            LegsBent = first.LegsBent + second.LegsBent,
             Cells = first.Cells.Concat(second.Cells).ToList(),
             Note = "stitched through a building doorway",
             ElapsedMs = first.ElapsedMs + second.ElapsedMs,

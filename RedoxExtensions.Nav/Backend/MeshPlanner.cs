@@ -39,7 +39,8 @@ internal sealed class MeshPlanner : IPathPlanner
         public PathStatus Status;
         public bool Partial, FellBack;
         public List<(double X, double Y, double Z)> Corners = new();
-        public int PortalsAvoided, Bent, Pushed;
+        public int PortalsAvoided, Bent, Pushed, LegBends;
+        public double MinClearance = double.NaN;
         public List<string> Through = new();
 
         public bool Exists => Corners.Count >= 2 && Status is PathStatus.Ok or PathStatus.Partial;
@@ -196,6 +197,8 @@ internal sealed class MeshPlanner : IPathPlanner
             outcome.Note = Join(outcome.Note, "no building outlines (worldmap.vec)");
         if (outcome.Exists && (soft.Count > 0 || hardAreas.Count > 0 || softAreas.Count > 0))
             Bend(outcome, soft, hardAreas.Concat(softAreas).ToList());
+        if (outcome.Exists && options.WallClearance > 0)
+            KeepLegsClear(outcome, options, hard.Concat(soft).Concat(atlas).ToList(), hardAreas.Concat(softAreas).ToList(), ownPortal);
         if (outcome.Exists && (hardAreas.Count > 0 || hardCircles.Count > 0))
         {
             outcome.Through = Through(outcome.Corners, hardAreas, hardCircles);
@@ -561,6 +564,68 @@ internal sealed class MeshPlanner : IPathPlanner
         o.Corners = bent.Select(p => (p.X, p.Y, (double)ZAt(p.X, p.Y))).ToList();
     }
 
+    /// <summary>
+    /// <see cref="LegClearance"/>: the legs (RynthNav pushes only the corners) bent off walls to
+    /// <see cref="PathOptions.WallClearance"/> where the mesh allows, without entering a portal or avoid circle, an
+    /// avoid polygon or (with <see cref="PathOptions.AvoidBuildingFloors"/>) a building floor the path kept out of.
+    /// </summary>
+    private void KeepLegsClear(Outcome o, PathOptions options, List<PortalAvoid.Spot> spots, List<KeepOutPolygon> areas, WorldPoint? ownPortal)
+    {
+        double minX = o.Corners.Min(c => c.X) - 30, maxX = o.Corners.Max(c => c.X) + 30;
+        double minY = o.Corners.Min(c => c.Y) - 30, maxY = o.Corners.Max(c => c.Y) + 30;
+        var near = spots.Where(s => s.X >= minX && s.X <= maxX && s.Y >= minY && s.Y <= maxY
+                                    && (ownPortal is not { } own || Math.Sqrt((s.X - own.X) * (s.X - own.X) + (s.Y - own.Y) * (s.Y - own.Y)) > OwnPortalMeters))
+            .ToList();
+        var buildings = options.AvoidBuildingFloors ? _data.Buildings : null;
+
+        static double SegMin(PortalAvoid.Spot s, IReadOnlyList<(double X, double Y)> pts)
+        {
+            var best = double.MaxValue;
+            for (var i = 1; i < pts.Count; i++)
+                best = Math.Min(best, PortalAvoid.SegmentDistance(s.X, s.Y, pts[i - 1].X, pts[i - 1].Y, pts[i].X, pts[i].Y));
+            return best;
+        }
+
+        static bool Crosses(KeepOutPolygon a, IReadOnlyList<(double X, double Y)> pts)
+        {
+            for (var i = 1; i < pts.Count; i++)
+                if (a.Crosses(pts[i - 1].X, pts[i - 1].Y, pts[i].X, pts[i].Y))
+                    return true;
+            return false;
+        }
+
+        bool Legal(IReadOnlyList<(double X, double Y)> before, IReadOnlyList<(double X, double Y)> after)
+        {
+            foreach (var s in near)
+            {
+                var now = SegMin(s, after);
+                if (now < s.R && now < SegMin(s, before) - 0.05)
+                    return false;
+            }
+
+            foreach (var a in areas)
+                if (Crosses(a, after) && !Crosses(a, before))
+                    return false;
+            if (buildings != null)
+                for (var i = 1; i < after.Count - 1; i++)
+                    if (buildings.Inside(after[i].X, after[i].Y) >= 0 && !before.Contains(after[i]))
+                        return false;
+            return true;
+        }
+
+        var legs = new LegClearance(() => _mesh.Query,
+            (x0, y0, x1, y1) => _mesh.LoadBox((int)Math.Floor(x0 / 192.0) - 1, (int)Math.Floor(y0 / 192.0) - 1,
+                (int)Math.Floor(x1 / 192.0) + 1, (int)Math.Floor(y1 / 192.0) + 1),
+            _plain, options.WallClearance)
+        {
+            Legal = Legal,
+            MaxCorners = Math.Max(2, options.MaxCorners),
+        };
+        var report = legs.Apply(o.Corners);
+        o.LegBends = report.Bends;
+        o.MinClearance = report.MinClearance;
+    }
+
     private static List<string> Through(List<(double X, double Y, double Z)> corners, List<KeepOutPolygon> areas, List<AvoidArea> circles)
     {
         const double slack = 0.1;
@@ -646,6 +711,7 @@ internal sealed class MeshPlanner : IPathPlanner
             Corners = corners, Length2D = l2, Length3D = l3, StraightDistance = straight, EndDistance = end,
             Mode = o.Mode, Note = o.Note, PortalsAvoided = o.PortalsAvoided, Bent = o.Bent, Pushed = o.Pushed,
             FellBack = o.FellBack, Gaps = gaps, ElapsedMs = clock.ElapsedMilliseconds, AvoidAreasCrossed = o.Through,
+            LegsBent = o.LegBends, MinClearance = o.MinClearance,
         };
     }
 
@@ -808,6 +874,45 @@ internal sealed class MeshPlanner : IPathPlanner
         return st.Failed() ? 0 : Math.Min(d, max);
     }
 
+    public WallProbe ProbeWall(WorldPoint p, double max, bool looseZ = false, double depthMax = 0)
+    {
+        _mesh.LoadAround(p.X, p.Y, 1);
+        var z = p.HasZ ? p.Z : double.NaN;
+        var w = LegClearance.Probe(_mesh.Query, _plain, p.X, p.Y, z, max);
+        var zFixed = false;
+        if (!w.OnMesh && looseZ && p.HasZ && (_data.Buildings?.Inside(p.X, p.Y) ?? -1) < 0)
+        {
+            // A trace's z over hilly ground: one floor (or none right here) = the ground; take it.
+            var floors = FloorsAt(p.X, p.Y);
+            if (floors.Count <= 1)
+            {
+                var gz = floors.Count == 1 ? floors[0] : double.NaN;
+                var w2 = LegClearance.Probe(_mesh.Query, _plain, p.X, p.Y, gz, max);
+                if (w2.OnMesh)
+                {
+                    w = w2;
+                    zFixed = true;
+                }
+                else if (floors.Count == 0)
+                {
+                    z = double.NaN;
+                }
+            }
+        }
+
+        var depth = double.NaN;
+        if (!w.OnMesh && depthMax > 0)
+        {
+            var at = new RcVec3f((float)p.X, (float)(double.IsNaN(z) ? 0 : z), (float)p.Y);
+            var ext = new RcVec3f((float)depthMax, double.IsNaN(z) ? 1000f : (looseZ ? 24f : 4f), (float)depthMax);
+            _mesh.Query.FindNearestPoly(at, ext, _plain, out var r, out var pt, out _);
+            depth = r == 0 ? depthMax : Math.Min(depthMax, Math.Sqrt((pt.X - p.X) * (pt.X - p.X) + (pt.Z - p.Y) * (pt.Z - p.Y)));
+        }
+
+        return new WallProbe(w.OnMesh, new WorldPoint(w.X, w.Y, w.Z), w.OnMesh ? Math.Min(w.Distance, max) : double.NaN,
+            w.Hit ? new WorldPoint(w.HitX, w.HitY, w.HitZ) : null, w.NormalX, w.NormalY, depth, zFixed);
+    }
+
     private static PathOptions Copy(PathOptions o, PortalPolicy portals) => new()
     {
         Mode = o.Mode, Portals = portals, TargetPortal = o.TargetPortal, PortalRadius = o.PortalRadius, Avoid = o.Avoid,
@@ -823,7 +928,7 @@ internal sealed class MeshPlanner : IPathPlanner
         Status = r.Status, Corners = r.Corners, Length2D = r.Length2D, Length3D = r.Length3D,
         StraightDistance = r.StraightDistance, EndDistance = r.EndDistance, Mode = r.Mode, Note = note ?? r.Note,
         PortalsAvoided = r.PortalsAvoided, Bent = r.Bent, Pushed = r.Pushed, FellBack = r.FellBack, Gaps = r.Gaps,
-        DetourGuardTripped = guardTripped ?? r.DetourGuardTripped, MinClearance = r.MinClearance, Cells = r.Cells,
+        DetourGuardTripped = guardTripped ?? r.DetourGuardTripped, MinClearance = r.MinClearance, LegsBent = r.LegsBent, Cells = r.Cells,
         ElapsedMs = r.ElapsedMs, ManualLinks = r.ManualLinks, AvoidAreasCrossed = r.AvoidAreasCrossed,
     };
 }

@@ -14,10 +14,33 @@ public interface IPathPlanner
 
     double WallDistance(WorldPoint ground, double max);
 
+    /// <summary>
+    /// (x, y) snapped to the floor near its z (any floor without one) and the nearest wall within <paramref name="max"/>:
+    /// off the mesh when no polygon lies within 0.3 m across (e.g. inside a building's footprint).
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="looseZ"/>: a z that finds no floor (a trace's straight-line z over hilly ground) is replaced by
+    /// the ground under (x, y) when there is one floor there (or none, the nearest) and no building outline holds it.
+    /// <paramref name="depthMax"/> &gt; 0: off the mesh, how far across it is to the nearest walkable point (capped at it).
+    /// </remarks>
+    WallProbe ProbeWall(WorldPoint p, double max, bool looseZ = false, double depthMax = 0) =>
+        TrySnap(p, 1.0, out var g) && g.FlatDistanceTo(p) <= 0.3
+            ? new WallProbe(true, g, WallDistance(g, max), null, 0, 0)
+            : new WallProbe(false, p, double.NaN, null, 0, 0);
+
     int TilesRead { get; }
 }
 
 public readonly record struct RayResult(double Fraction, WorldPoint Hit, double NormalX, double NormalY);
+
+/// <summary>
+/// <see cref="IPathPlanner.ProbeWall"/>: the snapped point, its distance to the nearest wall (the probe's max when none is
+/// nearer), the wall's nearest point (null when none) and the unit normal from the wall toward the point (east, north).
+/// </summary>
+/// <remarks>Off the mesh: <c>Depth</c> is the flat distance to the nearest walkable point (NaN when not asked).
+/// <c>ZFixed</c>: the given z found no floor and the ground under the point was used.</remarks>
+public readonly record struct WallProbe(bool OnMesh, WorldPoint Ground, double Distance, WorldPoint? Wall, double NormalX, double NormalY,
+                                        double Depth = double.NaN, bool ZFixed = false);
 
 public enum PathMode { Auto, Direct, Graph }
 
@@ -79,6 +102,8 @@ public sealed class PathResult
     public int Gaps { get; init; }
     public bool DetourGuardTripped { get; init; }
     public double MinClearance { get; init; } = double.NaN;
+    /// <summary>Corners moved or added to keep the legs (not only the corners) <see cref="PathOptions.WallClearance"/> off walls.</summary>
+    public int LegsBent { get; init; }
     public IReadOnlyList<uint> Cells { get; init; } = Array.Empty<uint>();
     public long ElapsedMs { get; init; }
     public IReadOnlyList<string> ManualLinks { get; init; } = Array.Empty<string>();

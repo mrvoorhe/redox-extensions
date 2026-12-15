@@ -193,7 +193,18 @@ public partial class Cli
                                        Exit 1 on validation errors (JSON still printed), 2 on a bad request.
           nav validate --points <file|-> [--type once|circular|linear] [--target-portal <pt>] [--builder-prefix aF]
                                        Check nav nodes (JSON) against the mesh: off-mesh points, blocked segments,
-                                       portals, stub tiles, /re in aF builders, spacing
+                                       portals, stub tiles, /re in aF builders, spacing (segments over 150 m
+                                       are not clearance-checked: use nav clearance)
+          nav clearance --points <file|-> [--step M] [--max M] [--min M] [--depth-max M] [--strict-z] [--samples]
+                                       Wall clearance along polylines, NavData opened once: {"step":0.5,"max":5,
+                                       "min":1.5,"lines":[{"id":..,"points":[[ew,ns,navz?],..]}]}.  Per segment:
+                                       minWall, where (at), the wall's point and normal (wall: nx, ny east/north),
+                                       samples off the mesh (offMesh: count, first), maxDepth (how far off the
+                                       mesh the walk goes, capped at --depth-max, default 6) and deepest, and
+                                       with --min tight and pushTo (the wall's point + normal * min).  The mesh
+                                       is eroded 0.5 m, so minWall 0-1 m is a brush; maxDepth > 0 is a walk into
+                                       something.  A z with no floor is replaced by the ground (zFixed) unless
+                                       --strict-z.  Exit 1 when a segment is under --min, 2 on a bad request
                                        (nav takes [--navdata <dir>] [--overlay <dir>] [--server <name>] [--no-learned])
 
         If exactly one client has the bridge enabled it's used automatically.
@@ -926,6 +937,9 @@ public partial class Cli
             ["--extra"] = "extra",
             ["--keepout"] = "keepout",
             ["--legs"] = "legs",
+            ["--step"] = "step",
+            ["--min"] = "min",
+            ["--depth-max"] = "depth-max",
         };
 
         /// <summary>Options that take more than one value (joined with spaces).</summary>
@@ -952,6 +966,8 @@ public partial class Cli
             ["--densify"] = "densify",
             ["--rebuild"] = "rebuild",
             ["--fresh"] = "fresh",
+            ["--samples"] = "samples",
+            ["--strict-z"] = "strict-z",
         };
 
         private readonly Dictionary<string, string> _options = new();

@@ -21,7 +21,7 @@ public partial class Cli
     {
         if (parsed.Positionals.Count == 0)
         {
-            this._err.WriteLine("Usage: rectl nav path|find|scout|info|where|check|emit|validate|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
+            this._err.WriteLine("Usage: rectl nav path|find|scout|info|where|check|emit|validate|clearance|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
             return ExitUsage;
         }
 
@@ -41,6 +41,7 @@ public partial class Cli
                 "check" => this.NavCheck(parsed),
                 "emit" => this.NavEmitCommand(parsed, rest),
                 "validate" => this.NavValidateCommand(parsed),
+                "clearance" => this.NavClearance(parsed),
                 "dats" => this.NavDats(parsed),
                 "cells" => this.NavCells(parsed, rest),
                 "townnet-check" => this.NavTownNetCheck(parsed, rest),
@@ -323,6 +324,8 @@ public partial class Cli
             ["portalsAvoided"] = result.PortalsAvoided,
             ["bent"] = result.Bent,
             ["pushed"] = result.Pushed,
+            ["legsBent"] = result.LegsBent,
+            ["minClearance"] = J(result.MinClearance, 2),
             ["fellBack"] = result.FellBack,
             ["gaps"] = result.Gaps,
             ["manualLinks"] = new JsonArray(result.ManualLinks.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),

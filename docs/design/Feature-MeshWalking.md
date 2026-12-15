@@ -37,6 +37,7 @@ info` counts each by layer, and `nav path` lists `avoidAreasCrossed`.
 rectl nav path <ew> <ns> [<z>] <ew> <ns> [<z>] [--mode auto|direct|graph] [--portals off|avoid|strict]
                [--wall <m>] [--into-portal] [--no-guard] [--avoid-buildings] [--format json|walkto]
 rectl nav info <ew> <ns> | <landblock hex>
+rectl nav clearance --points <file|-> [--step <m>] [--max <m>] [--min <m>] [--samples]
 rectl nav where
 rectl nav check
 ```
@@ -61,6 +62,39 @@ How a path is made:
 
 * Short legs (the straight tile box fits 49 landblocks) use the mesh directly (`FindPathEx` with portal avoidance
   and a 1 m wall push); longer ones, or a partial direct result, use the route graph and then Detour per piece.
+* `--wall` (default 1 m) keeps the legs off walls too, in both modes (RynthNav pushes only the corners, so a straight
+  leg could slide along a building): each leg is sampled every 0.5 m (Detour `FindDistanceToWall`), a corner still
+  by a wall is pushed out along the wall's normal, and a leg that passes closer than `--wall` gets the corner next to
+  its worst sample moved, or a corner inserted there (two at the ends of a stretch over 2 m) pushed out to `--wall`
+  or as far as the mesh allows.  A change is kept only when the new legs pass a mesh raycast, are on the mesh every
+  metre, enter no portal/avoid circle, avoid polygon or (with `--avoid-buildings`) building floor the old leg kept out
+  of, and are clearer; 6 rounds, 48 changes at most; inserted corners a later bend made redundant are dropped.  The
+  start and goal never move, and the first and last `--wall` + 0.5 m of a leg whose end is itself by a wall (a door,
+  an NPC) are not judged.  JSON: `legsBent` (corners added or moved) and `minClearance` (the least wall distance
+  along the legs, so judged, capped at `--wall` + 1; null with `--wall 0`).
+
+`nav clearance` measures existing polylines the same way, NavData opened once (one call with ~850 samples takes
+~35 ms after the ~3.5 s start-up).  Input `{"step":0.5,"max":5,"min":1.5,"lines":[{"id":"..","points":[[ew,ns,navz],
+...]}]}` (a bare array of lines, or one line object, also works; `navz` null or left out = the lowest floor there, then
+the last sample's).  `--step`, `--max`, `--min` override the file's.  Each sample is snapped to the floor near its z
+and is off the mesh when nothing is within 0.3 m across (inside a building's footprint).  Output: `step`, `max`,
+`min`, `samples`, `tight` (segments under `min`), `openMs`, `ms` and per line `id`, `points`, `minWall`, `worstSeg`,
+`offMesh` (count), `segments`: `seg`, `length`, `samples`, `minWall` (capped at `max`), `at` (the worst sample),
+`wall` (its nearest wall point with `nx`, `ny`, the unit normal east/north from the wall toward the sample; null when
+none within `max`), `offMesh` `{count, first}` (only when some are), with `min` also `tight` and `pushTo` (wall point
++ normal * min), with `--samples` also `all` (`[ew, ns, z, wall distance or null]`).  Exit 1 when a segment is under
+`min`, 2 on a bad request, 3 without NavData.
+
+The mesh is eroded by the agent radius (0.5 m), so `minWall` 0-1 m is free space the character brushes past (proven
+routes pass pillars at 0.1 m).  What tells a walk *into* something is how far it goes past the mesh's edge: every
+off-mesh sample gets a depth, the flat distance to the nearest walkable point (searched within `--depth-max`, default
+6 m; at the sample's z, any floor for none), capped at `--depth-max`.  Per segment `maxDepth` (0 when it stays on the
+mesh) and `deepest` (with `offMesh`), per line `maxDepth`; with `--samples` an off-mesh sample is
+`[ew, ns, z, null, depth]` (5 items; on the mesh it stays 4, `[ew, ns, z, wallDistance]`).  A sample whose z finds no
+floor (a trace's straight-line z over a hill) is moved onto the ground under it when there is one floor there (or none
+right there) and no building outline holds it; such samples are counted in the segment's `zFixed`.  `--strict-z` (or
+`"strict_z": true`) turns that off.  The top level echoes `depthMax` and `strictZ`.  `nav validate` checks segments only up to 150 m long (and through
+`TrySnap` reach 1 m), so a long straight leg is never clearance-checked there.
 * Portals from the Atlas are kept 5 m clear, live ones 4 m.  `--portals strict` refuses a path that has to cross one.
 * A goal with no z ends on the lowest floor there.  A path that is more than 3 times (and 150 m longer than) a short
   straight hop is retried without portal avoidance, then replaced by a straight line, and flagged
