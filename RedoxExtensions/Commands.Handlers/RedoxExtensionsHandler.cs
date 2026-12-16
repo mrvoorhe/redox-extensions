@@ -154,6 +154,10 @@ internal static class RedoxExtensionsHandler
                 Actions.CharacterActions.SwitchCharacter(command.Arguments);
                 return true;
 
+            case "rotation":
+                Actions.RotationActions.Handle(command.Arguments);
+                return true;
+
             case "track":
             {
                 var monitors = REPlugin.Instance.MonitorManager;
@@ -485,6 +489,7 @@ internal static class RedoxExtensionsHandler
         chat.WriteLine("  recorder|rec stop [delay] - Stops the recording now, or after [delay].  Does nothing when not recording.  recorder|rec status shows it.");
         chat.WriteLine("  worldrec [status|on|off] - Records the objects, visits and teleports this client sees to a spool file for the World Observer.  on|off applies to every client on this machine; status shows this client's counts and the Observer.");
         chat.WriteLine("  switch <name> [command] - Logs out and logs in <name> on this account (via Mag-Filter), then runs [command] on it.");
+        chat.WriteLine("  rotation start <run cmd> | <final cmd> | <main> | <char> ... - Runs <run cmd> on each character in turn (switching between them), then <final cmd> on <main>; resumes after a client crash.  rotation done|status|stop");
         chat.WriteLine("  track                   - Starts/resets bank tracking (records a baseline).");
         chat.WriteLine("  report                  - Reports bank balances and rate of increase per hour.");
         chat.WriteLine("  clearqueue              - Clears the dispatch pipeline queue.");

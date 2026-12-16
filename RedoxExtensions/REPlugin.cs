@@ -35,6 +35,9 @@ public class REPlugin : PluginBase, IWrappedPlugin, IPluginServices, IDecalPlugi
     private bool _startupComplete;
     private bool _shutdownComplete;
     private bool _initializeComplete;
+
+    // True while Initialize runs for a plugin reload (the character was already logged in), not a login.
+    private bool _initializingAfterReload;
     private bool _closeDownComplete;
 
     private IRealPluginBase _realPlugin;
@@ -149,7 +152,15 @@ public class REPlugin : PluginBase, IWrappedPlugin, IPluginServices, IDecalPlugi
 
         if (this.CoreManager.CharacterFilter.LoginStatus == 3)
         {
-            this.Initialize();
+            this._initializingAfterReload = true;
+            try
+            {
+                this.Initialize();
+            }
+            finally
+            {
+                this._initializingAfterReload = false;
+            }
 
             this.TryInitializeExternalPluginDependencies();
 
@@ -384,6 +395,12 @@ public class REPlugin : PluginBase, IWrappedPlugin, IPluginServices, IDecalPlugi
 
                 this.RunSwitchHandoffCommand();
 
+                RedoxExtensions.Actions.RotationActions.Attach();
+
+                // A reload is not a login: resuming would rerun the current character's command and count a try.
+                if (!this._initializingAfterReload)
+                    RedoxExtensions.Actions.RotationActions.ResumeAfterLogin();
+
                 this.Chat.WriteLine("***Initialization Complete****");
             }
             finally
@@ -488,6 +505,8 @@ public class REPlugin : PluginBase, IWrappedPlugin, IPluginServices, IDecalPlugi
                 this.Chat?.WriteLine("***Closing Down****");
 
                 AgentBridge.AgentHandlers.Unregister();
+
+                RedoxExtensions.Actions.RotationActions.Detach();
 
                 //if (this._hackyDelayedRetryInitTimer != null)
                 //{
