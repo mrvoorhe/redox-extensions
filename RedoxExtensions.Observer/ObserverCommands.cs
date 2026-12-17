@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using RedoxExtensions.Nav;
 using RedoxExtensions.Observer.Publishing;
 
 namespace RedoxExtensions.Observer;
@@ -86,6 +87,10 @@ public static class ObserverCommands
         Directory.CreateDirectory(o.SpoolDir!);
         using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, o.StopEventName);
         stop.Reset(); // a signal left over from an earlier run must not end this one
+        // Refresh requests (ObserverRefresh): a pass now, whatever the debounce and the minimum gap say.
+        using var refreshRequest = new EventWaitHandle(false, EventResetMode.AutoReset, ObserverRefresh.RequestEventName(o.MutexName));
+        using var refreshAnswer = new EventWaitHandle(false, EventResetMode.ManualReset, ObserverRefresh.AnswerEventName(o.MutexName));
+        refreshRequest.Reset();
 
         using var db = ObserverDb.OpenWrite(o.DbPath!, out var rebuilt);
         if (rebuilt) Log("schema changed: database rebuilt from the spool");
@@ -100,6 +105,8 @@ public static class ObserverCommands
         catch (Exception e) when (e is IOException or ArgumentException) { Log($"watcher unavailable, polling only: {e.Message}"); }
 
         var debounce = TimeSpan.FromMilliseconds(o.DebounceMs);
+        var minPassGap = TimeSpan.FromSeconds(o.MinAnalysisSeconds);
+        DateTime? lastPass = null; // the first pass is not held back
         var idle = TimeSpan.FromMinutes(o.IdleMinutes);
         var poll = TimeSpan.FromSeconds(o.PollSeconds);
         var lastClient = DateTime.UtcNow;
@@ -116,8 +123,11 @@ public static class ObserverCommands
         var first = true;
         var summary = new IngestSummary(TimeSpan.FromMinutes(10));
         var errorRepeats = new RepeatFilter(TimeSpan.FromHours(1));
+        var refreshing = false; // a request taken by the wait below, not yet answered
         while (true)
         {
+            // Take the request before reading the spool, so the pass that answers it has everything sent before it.
+            if (refreshRequest.WaitOne(0)) refreshing = true;
             var result = ingestor.IngestAll(false);
             foreach (var err in result.Errors)
                 if (errorRepeats.ShouldLog(err)) Log($"ingest error: {err}");
@@ -141,11 +151,22 @@ public static class ObserverCommands
             var now = DateTime.UtcNow;
             if (clientAlive) lastClient = now;
 
-            if (dirty && now - lastChange >= debounce)
+            var passDue = lastPass == null || now - lastPass.Value >= minPassGap;
+            if (dirty && (refreshing || (now - lastChange >= debounce && passDue)))
             {
+                if (refreshing) Log("refresh requested: analysing now");
                 CallHooks(services, new ObserverContext(o, db, false));
                 WriteReadState(o, db);
                 dirty = false;
+                lastPass = DateTime.UtcNow;
+            }
+
+            if (refreshing)
+            {
+                // A request that came in during the pass needs a read and a pass of its own before anyone is answered.
+                if (refreshRequest.WaitOne(0)) continue;
+                refreshAnswer.Set();
+                refreshing = false;
             }
 
             if (!clientAlive && now - lastClient >= idle && result.Failed == 0)
@@ -157,16 +178,25 @@ public static class ObserverCommands
             }
 
             var wait = poll;
-            if (dirty) wait = Min(wait, debounce - (now - lastChange));
+            if (dirty)
+            {
+                var untilPass = debounce - (now - lastChange);
+                if (lastPass != null && minPassGap - (now - lastPass.Value) > untilPass)
+                    untilPass = minPassGap - (now - lastPass.Value);
+                wait = Min(wait, untilPass);
+            }
             if (!clientAlive) wait = Min(wait, idle - (now - lastClient));
             if (wait < TimeSpan.FromMilliseconds(5)) wait = TimeSpan.FromMilliseconds(5);
 
-            if (WaitHandle.WaitAny(new WaitHandle[] { stop, changed }, wait) == 0)
+            var woke = WaitHandle.WaitAny(new WaitHandle[] { stop, changed, refreshRequest }, wait);
+            if (woke == 0)
             {
                 if (summary.Flush() is { } rest) Log(rest);
                 Log("stop requested, exiting");
                 return Ok;
             }
+
+            if (woke == 2) refreshing = true; // the wait took the (auto-reset) request
         }
     }
 
@@ -229,6 +259,23 @@ public static class ObserverCommands
         }
 
         Console.Error.WriteLine("error: the Observer did not exit within 30 s");
+        return Error;
+    }
+
+    // ---------------------------------------------------------------- refresh
+
+    /// <summary>`refresh [--timeout s]`: asks the running Observer for a pass now and waits until it is done.</summary>
+    public static int Refresh(ObserverOptions o)
+    {
+        var outcome = ObserverRefresh.Request(TimeSpan.FromSeconds(o.TimeoutSeconds), out var waited, o.MutexName);
+        var line = ObserverRefresh.Describe(outcome, waited);
+        if (outcome == ObserverRefresh.Outcome.Refreshed)
+        {
+            Console.Out.WriteLine(line);
+            return Ok;
+        }
+
+        Console.Error.WriteLine("error: " + line);
         return Error;
     }
 

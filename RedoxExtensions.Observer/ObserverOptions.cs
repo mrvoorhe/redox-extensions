@@ -31,6 +31,14 @@ public sealed class ObserverOptions
     public double IdleMinutes { get; set; } = 15;
     public string ClientProcess { get; set; } = "acclient";
     public int DebounceMs { get; set; } = 5000;
+
+    /// <summary>`run`: the least time between two analysis passes.  Each pass re-reads the whole database and rewrites
+    /// the overlay files, so with monster recording on a pass every few seconds kept a core busy.  The first pass
+    /// and the final one at idle exit are not held back, nor is a pass asked for with `refresh`.</summary>
+    public double MinAnalysisSeconds { get; set; } = 1800;
+
+    /// <summary>`refresh`: how long to wait for the running Observer's answer.</summary>
+    public double TimeoutSeconds { get; set; } = 600;
     public double PollSeconds { get; set; } = 30;
     public bool DryRun { get; set; }
     public bool NoCommit { get; set; }
@@ -45,7 +53,7 @@ public sealed class ObserverOptions
     private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal)
     {
         "--spool", "--mono-root", "--db", "--server", "--mutex-name", "--idle-minutes", "--client-process",
-        "--debounce-ms", "--poll-seconds",
+        "--debounce-ms", "--min-analysis-seconds", "--poll-seconds", "--timeout",
     };
 
     private static readonly HashSet<string> FlagOptions = new(StringComparer.Ordinal) { "--dry-run", "--no-commit" };
@@ -87,6 +95,8 @@ public sealed class ObserverOptions
                         if (o.PollSeconds <= 0) throw new UsageException("--poll-seconds must be positive");
                         break;
                     case "--debounce-ms": o.DebounceMs = (int)ParseNumber(a, v); break;
+                    case "--min-analysis-seconds": o.MinAnalysisSeconds = ParseNumber(a, v); break;
+                    case "--timeout": o.TimeoutSeconds = ParseNumber(a, v); break;
                 }
             }
             else if (o.Command.Length == 0)

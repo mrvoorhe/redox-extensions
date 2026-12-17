@@ -14,9 +14,11 @@ namespace RedoxExtensions.Observer
         private const string UsageText = """
             usage: RedoxExtensions.Observer <command> [options]
               run | stop | status | rebuild | analyse [--dry-run] | publish [--no-commit] | explain <id|name>
+              refresh [--timeout <s>]  (ask the running Observer for a pass now; waits until its files are written)
               mobs <where|density|near|along|avoid|missed|names|stats|explain|new> ...  (mobs help)
             options: --spool <dir> --mono-root <dir> --db <file> --server <name> --mutex-name <name>
-            run options: --idle-minutes <n> --client-process <name> --debounce-ms <n> --poll-seconds <n>
+            run options: --idle-minutes <n> --client-process <name> --debounce-ms <n> --min-analysis-seconds <n>
+                         --poll-seconds <n>
             """;
 
         public static int Execute(string[] args, ObserverServices services)
@@ -51,6 +53,7 @@ namespace RedoxExtensions.Observer
                 {
                     case "run": return ObserverCommands.Run(o, services);
                     case "stop": return ObserverCommands.Stop(o);
+                    case "refresh": return ObserverCommands.Refresh(o);
                     case "status": return ObserverCommands.Status(o, Console.Out);
                     case "rebuild": return ObserverCommands.Rebuild(o);
                     case "analyse": return ObserverCommands.Analyse(o, services);

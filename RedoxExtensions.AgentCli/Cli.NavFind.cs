@@ -57,7 +57,8 @@ public partial class Cli
         if (waitText != null && (!double.TryParse(waitText, NumberStyles.Float, CultureInfo.InvariantCulture, out wait) || wait < 0 || wait > 3600))
             throw new ArgumentException($"--wait takes seconds from 0 to 3600, not '{waitText}'");
 
-        // The Observer rewrites its files within seconds of a sighting, so --wait reloads the Atlas until a match shows up.
+        // The Observer analyses at most every 30 minutes unless asked, so after the first miss --wait asks it for a
+        // refresh (which returns once the files are rewritten), then reloads the Atlas until a match shows up.
         var clock = Stopwatch.StartNew();
         IReadOnlyList<PlaceMatch> matches;
         var tries = 0;
@@ -67,6 +68,11 @@ public partial class Cli
             matches = PlaceSearch.Find(this.NavLoadAtlas(parsed), query, type, near);
             if (matches.Count > 0 || clock.Elapsed.TotalSeconds >= wait)
                 break;
+            if (tries == 1)
+            {
+                TryRefreshObserver(TimeSpan.FromSeconds(wait) - clock.Elapsed);
+                continue;
+            }
             Thread.Sleep(TimeSpan.FromSeconds(Math.Min(1.0, Math.Max(0.05, wait - clock.Elapsed.TotalSeconds))));
         }
 

@@ -187,6 +187,7 @@ Design: the mono repo's `docs/design/MonsterRecorder.md`.
 |---|---|
 | `run` | Holds the single-instance mutex; ingests continuously; after new lines arrive (debounced) analyses and rewrites output files when they change; commits at most once a day.  Exits by itself when idle.  What the clients launch. |
 | `stop` | Signals the running Observer to finish its step and exit; waits up to 30 s for the mutex to be free. |
+| `refresh [--timeout <s>]` | Asks the running Observer for a pass now (it reads the spool, analyses if anything is new and writes its files), whatever the minimum gap says, and waits for its answer (default 600 s).  For agents scouting; `rectl observer refresh` and the `rectl` MCP's `observer_refresh` do the same.  Two named events beside the mutex: `<mutex-name>.Refresh` (the request) and `<mutex-name>.Refreshed` (the answer), see `ObserverRefresh` in RedoxExtensions.Nav.  Exit 1 if no Observer runs, it is an older build, or no answer in time. |
 | `status` | Spool progress, DB counts, last write, last commit, counts by verdict.  Read-only. |
 | `analyse [--dry-run]` | One analysis pass. |
 | `publish [--no-commit]` | Full analysis, write files, commit now. |
@@ -196,7 +197,9 @@ Design: the mono repo's `docs/design/MonsterRecorder.md`.
 
 Options (all commands): `--spool <dir>`, `--mono-root <dir>`, `--db <file>`, `--server <name>`.
 Test knobs (`run`): `--idle-minutes <n>` (default 15), `--client-process <name>` (default `acclient`),
-`--debounce-ms <n>` (default 5000), `--poll-seconds <n>` (default 30).  `--mutex-name <name>` (default
+`--debounce-ms <n>` (default 5000), `--min-analysis-seconds <n>` (default 1800: the least time between two analysis
+passes, since each one re-reads the whole database; the first pass, the final one at idle exit and the ones asked for
+with `refresh` are not held back), `--poll-seconds <n>` (default 30).  `--mutex-name <name>` (default
 `Global\RedoxWorldObserver`) applies to every command; the stop event is `<mutex-name>.Stop`.
 
 Defaults: `--mono-root` from `REDOX_MONO_ROOT`, for the read-only commands (`status`, `analyse --dry-run`, `explain`) also from

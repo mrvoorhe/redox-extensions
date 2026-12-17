@@ -111,6 +111,11 @@ public partial class Cli
           worldrec mobs [status|on|off]
                                        Its monster recording (mob records): show it (the status's "mobs"
                                        object), or turn it on or off for every client on the machine (needs rw)
+          observer refresh [--timeout <ms>]
+                                       Ask the World Observer for an analysis pass now (it waits up to 30 min
+                                       between passes) and wait until its observed files are rewritten (default
+                                       timeout 600000).  Use it before reading what clients just saw.  JSON out;
+                                       exit 1 if no Observer runs, it is too old, or no answer in time.
           mobs where|density|near|along|avoid|missed|names|stats ...
                                        Monster spawn spots (navdata/overlay/<server>/monsters/spawns.observed.json):
                                        where a monster was seen, where most of it is, what a route or meta passes.
@@ -157,7 +162,8 @@ public partial class Cli
                                        cell, layer, confidence, last seen, object id (guid) and the go to args.
                                        A place inside a dungeon is listed at the open map portal into it (no quest
                                        first, then nearest --near), with an "inside" block (landblock, cell,
-                                       entrance).  --wait reloads until a match shows up.  Exit 1 if none.
+                                       entrance).  --wait reloads until a match shows up, asking the Observer
+                                       for a refresh after the first miss.  Exit 1 if none.
           nav scout <town>|<landblock>[,<landblock>...]|<ew>,<ns> [--radius <m>] [--from <ew>,<ns>] [--fresh] [--format json|walkto]
                                        Stops that bring every part of the area within sight range (the client
                                        gets every NPC, door and portal there, indoors included), ordered from
@@ -269,6 +275,8 @@ public partial class Cli
             return this.MetaTimeout(locator, parsed);
         if (parsed.Command == "nav")
             return this.Nav(parsed);
+        if (parsed.Command == "observer")
+            return this.Observer(parsed);
 
         var instance = locator.Select(parsed.Get("character"), parsed.GetInt("pid"), out var selectError);
         if (instance == null)

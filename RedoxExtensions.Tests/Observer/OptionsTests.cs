@@ -41,8 +41,10 @@ public class OptionsTests
         var o = ObserverOptions.Parse(new[]
         {
             "run", "--mutex-name", "Local\\X", "--idle-minutes", "0.02", "--client-process", "fakeclient",
-            "--debounce-ms", "50", "--poll-seconds", "0.5", "--spool", "s", "--db", "d", "--server", "srv",
+            "--debounce-ms", "50", "--min-analysis-seconds", "12", "--poll-seconds", "0.5", "--spool", "s", "--db", "d",
+            "--server", "srv",
         });
+        Assert.That(o.MinAnalysisSeconds, Is.EqualTo(12).Within(1e-9));
         Assert.That(o.Command, Is.EqualTo("run"));
         Assert.That(o.MutexName, Is.EqualTo("Local\\X"));
         Assert.That(o.StopEventName, Is.EqualTo("Local\\X.Stop"));
@@ -63,6 +65,8 @@ public class OptionsTests
         Assert.That(o.IdleMinutes, Is.EqualTo(15));
         Assert.That(o.ClientProcess, Is.EqualTo("acclient"));
         Assert.That(o.DebounceMs, Is.EqualTo(5000));
+        Assert.That(o.MinAnalysisSeconds, Is.EqualTo(1800));
+        Assert.That(o.TimeoutSeconds, Is.EqualTo(600));
         Assert.That(o.PollSeconds, Is.EqualTo(30));
     }
 

@@ -187,10 +187,75 @@ public class ProcessTests
         Assert.That(calls, Is.EqualTo(new[] { false, true }), "one debounced pass, then the final pass");
     }
 
+    [TestCase("0", new[] { false, false, true })]
+    [TestCase("600", new[] { false, true })]
+    public void DataAfterAPassWaitsForTheMinimumGap(string minSeconds, bool[] expected)
+    {
+        var calls = new List<bool>();
+        var spool = _sb.SpoolFile("2026-12-07.700.jsonl");
+        // The first pass appends a line, as a client recording on would: a second pass is due only after the gap.
+        var services = new ObserverServices
+        {
+            Analysis = new Recorder(calls, () => { if (calls.Count == 1) Spool.Append(spool, Spool.Sight(2, "Wexley") + "\n"); }),
+        };
+        var o = ObserverOptions.Parse(Args("run", "--idle-minutes", "0.03", "--client-process", NoSuchClient,
+            "--poll-seconds", "0.1", "--debounce-ms", "50", "--min-analysis-seconds", minSeconds));
+        Assert.That(ObserverCommands.Run(o, services), Is.EqualTo(0));
+        Assert.That(calls, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void RefreshRunsAPassInsideTheGapAndAnswersWhenDone()
+    {
+        var calls = new List<bool>();
+        var services = new ObserverServices { Analysis = new Recorder(calls) };
+        var o = ObserverOptions.Parse(Args("run", "--idle-minutes", "600", "--client-process", NoSuchClient,
+            "--poll-seconds", "0.1", "--debounce-ms", "50", "--min-analysis-seconds", "600"));
+        var code = -1;
+        var run = new Thread(() => code = ObserverCommands.Run(o, services));
+        run.Start();
+        try
+        {
+            Assert.That(WaitUntil(() => { lock (calls) return calls.Count == 1; }, TimeSpan.FromSeconds(30)), Is.True, "the first pass");
+            Spool.Append(_sb.SpoolFile("2026-12-07.700.jsonl"), Spool.Sight(2, "Wexley") + "\n");
+            Thread.Sleep(500);
+            lock (calls) Assert.That(calls.Count, Is.EqualTo(1), "new data waits for the gap");
+
+            var outcome = RedoxExtensions.Nav.ObserverRefresh.Request(TimeSpan.FromSeconds(30), out _, _mutex);
+            Assert.That(outcome, Is.EqualTo(RedoxExtensions.Nav.ObserverRefresh.Outcome.Refreshed));
+            lock (calls) Assert.That(calls, Is.EqualTo(new[] { false, false }), "the refresh ran a pass before answering");
+
+            // Nothing new: still answered, without a pass.
+            outcome = RedoxExtensions.Nav.ObserverRefresh.Request(TimeSpan.FromSeconds(30), out _, _mutex);
+            Assert.That(outcome, Is.EqualTo(RedoxExtensions.Nav.ObserverRefresh.Outcome.Refreshed));
+            lock (calls) Assert.That(calls.Count, Is.EqualTo(2));
+        }
+        finally
+        {
+            ObserverCommands.Stop(o);
+            run.Join(TimeSpan.FromSeconds(30));
+        }
+
+        Assert.That(code, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void RefreshWithNoObserverSaysSo()
+    {
+        var outcome = RedoxExtensions.Nav.ObserverRefresh.Request(TimeSpan.FromSeconds(5), out _, _mutex);
+        Assert.That(outcome, Is.EqualTo(RedoxExtensions.Nav.ObserverRefresh.Outcome.NotRunning));
+    }
+
     private sealed class Recorder : IAnalysisPass
     {
         private readonly List<bool> _calls;
-        public Recorder(List<bool> calls) => _calls = calls;
-        public void Run(ObserverContext context) => _calls.Add(context.Final);
+        private readonly Action? _after;
+        public Recorder(List<bool> calls, Action? after = null) { _calls = calls; _after = after; }
+
+        public void Run(ObserverContext context)
+        {
+            lock (_calls) _calls.Add(context.Final);
+            _after?.Invoke();
+        }
     }
 }
