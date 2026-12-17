@@ -183,6 +183,10 @@ rectl wait "Route saved" --timeout 30000
 rectl dev
 ```
 
+`rectl exec` refuses chat text that starts with a drive path (`C:/Program Files/Git/vt start`): Git Bash converts a
+leading `/` in an argument into its install folder, and the game would show the path as chat.  Run it from cmd or
+PowerShell, or set `MSYS_NO_PATHCONV=1`.
+
 The tool finds the install directory from `REDOX_EXTENSIONS_INSTALL`, then the same known paths `deploy.bat` checks.
 `rectl paths` prints it, the discovery directory and the VirindiTank folder (`VT_DIR`, else
 `<install>\..\VirindiPlugins\VirindiTank`, the plugin's default), so tools don't need hard-coded paths.
