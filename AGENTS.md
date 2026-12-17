@@ -6,6 +6,8 @@ Decal Plugin for the game Asheron's Call
 
 * DO NOT make up commands.  All commands you want to use must exist.  See documented commands under docs/ref/InGameCommands.  Prompt me if you think a command exists but is not documented.
 
+* This plugin's own commands (`/re`, `/rf`, foreign `^` commands) are in `docs/ref/InGameCommands/RedoxExtensions/re-commands.md`.  Adding, renaming or removing one means changing its row there too: `CommandReferenceTests` fails otherwise.
+
 
 ## Testing
 
