@@ -86,6 +86,11 @@ public static class ObserverRules
     /// <summary>Indoors, sightings this far apart in height are on different floors.</summary>
     public const double SpotIndoorZ = 3.0;
 
+    /// <summary>A spot seen only moving is still a spawn point (quality <c>ok</c>, not <c>moving</c>) when at least
+    /// <see cref="FixedMinSightings"/> sightings were within this of it: monsters on a busy farm spot are chasing
+    /// someone 2 s after they appear, but they appear at the same place each time; ones first seen mid-chase scatter.</summary>
+    public const double RepeatMeters = 1.0;
+
     public const double WeightStill = 1.0;
     public const double WeightUnknown = 0.5;
     public const double WeightMoving = 0.2;

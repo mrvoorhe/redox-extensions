@@ -366,7 +366,8 @@ public static class MobSpots
         }
 
         var real = sp.Sightings.Where(s => !s.Seed).ToList();
-        sp.Quality = real.Count == 0 ? "seed" : real.All(s => s.Still == false) ? "moving" : "ok";
+        var repeated = real.Count(s => Dist(s.At.X, s.At.Y, sp.X, sp.Y) <= ObserverRules.RepeatMeters) >= ObserverRules.FixedMinSightings;
+        sp.Quality = real.Count == 0 ? "seed" : real.All(s => s.Still == false) && !repeated ? "moving" : "ok";
 
         var names = NameCounts(sp);
         var total = sp.Sightings.Count;

@@ -118,6 +118,14 @@ public class MobSpotsTests
     }
 
     [Test]
+    public void ASpawnPointSeenOnlyMovingIsStillOk()
+    {
+        // A farm spot: each respawn appears at the same place and is chasing someone 2 s later.
+        var s = Enumerable.Range(0, 4).Select(i => S("Strawberry Jam Golem", 51.05, 40, i * 10, still: false));
+        Assert.That(Analyse(s).Spots.Single().Quality, Is.EqualTo("ok"));
+    }
+
+    [Test]
     public void IgnoredNamesAreDroppedAndCounted()
     {
         var s = new[] { S("Grievver", 20, 20, 0), S("Rexford's Pet", 20, 20, 1) };
