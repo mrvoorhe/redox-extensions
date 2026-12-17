@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using RedoxExtensions.Nav;
+using RedoxExtensions.Observer.Publishing;
 
 namespace RedoxExtensions.Observer.Analysis;
 
@@ -39,9 +40,54 @@ public static class Analyzer
         var pass = new AnalysisPass(options.Server ?? "ilt", atlas, nowUtc);
         pass.Load(db);
         pass.Run();
+        AnalyseMonsters(options, db, pass.Result);
         if (persist)
+        {
             Persist(db, pass.Result);
+            if (pass.Result.Mobs != null)
+                MobSpots.Persist(db, pass.Result.Mobs);
+        }
+
         return pass.Result;
+    }
+
+    /// <summary>Where the spot ids already given out are kept (learned, not committed).</summary>
+    public static string AnchorsPath(OverlayLayout layout) => Path.Combine(layout.LearnedDir, "mobspots.anchors.json");
+
+    /// <summary>MonsterRecorder.md §4: the spawn spots, with ids kept from the anchors (or the published file) and the
+    /// ignore list's monster name rules applied.  Fills <see cref="AnalysisResult.Mobs"/> and the plan's monsters.</summary>
+    private static void AnalyseMonsters(ObserverOptions options, SqliteConnection db, AnalysisResult result)
+    {
+        var sightings = MobSpots.Load(db);
+        if (sightings.Count == 0) return;
+
+        List<MobAnchor> anchors = new();
+        IgnoreList? ignore = null;
+        HashSet<string>? previousNames = null, previousIds = null;
+        if (!string.IsNullOrEmpty(options.MonoRoot))
+        {
+            var layout = new OverlayLayout(options.MonoRoot, options.Server ?? "ilt");
+            var published = layout.FilePath(OverlayLayout.MonsterFile);
+            anchors = MobSpots.LoadAnchors(AnchorsPath(layout), published);
+            ignore = IgnoreList.Load(layout.IgnorePath);
+            if (File.Exists(published))
+            {
+                previousNames = MobSpots.PublishedNames(published);
+                previousIds = new HashSet<string>(MobSpots.LoadAnchors("", published).Select(a => a.Id), StringComparer.Ordinal);
+            }
+        }
+
+        var mobs = MobSpots.Analyse(sightings, result.Visits, MobSpots.MobRecorderFiles(db), anchors,
+            ignore == null ? null : ignore.DropsMonster, previousNames, previousIds);
+        result.Mobs = mobs;
+        result.MobSightings.AddRange(ignore == null ? sightings : sightings.Where(s => !ignore.DropsMonster(s.Name)));
+        var plan = new MonsterPlan { Generated = mobs.Newest, Anchors = MobSpots.AnchorsJson(mobs.Anchors) };
+        foreach (var sp in mobs.Spots)
+            plan.Spots.Add((sp.Id, MobSpots.SpotJson(sp)));
+        result.Plan.Monsters = plan;
+        result.Plan.Report.AddRange(mobs.Report);
+        if (mobs.IgnoredSightings > 0)
+            result.Plan.Report.Add(new ReportItem("ignored", "monsters", $"{mobs.IgnoredSightings} monster sighting(s) left out by the ignore list's Monster name rules"));
     }
 
     /// <summary>Replaces the <c>entity</c> and <c>verdict</c> tables.  A read-only connection is left alone.</summary>

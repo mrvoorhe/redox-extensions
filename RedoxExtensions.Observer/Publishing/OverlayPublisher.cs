@@ -110,6 +110,20 @@ public sealed class OverlayPublisher : IPublisher
             rendered[group.Key] = PublishJson.Render(doc);
         }
 
+        // Monster spawn spots (MonsterRecorder.md §4.4): the name rules were applied by the analysis, id rules apply here.
+        if (plan.Monsters is { } monsters)
+        {
+            var spots = new List<JsonObject>();
+            foreach (var (id, json) in monsters.Spots)
+            {
+                if (ignore.SpotRule(id) is { } rule) outcome.Ignored.Add(new IgnoreList.Hit(rule, id));
+                else spots.Add(json);
+            }
+
+            if (spots.Count > 0)
+                rendered[OverlayLayout.MonsterFile] = PublishJson.Render(Analysis.MobSpots.FileJson(spots, monsters.Generated));
+        }
+
         // Lint
         var nameSource = NameSource.Load(o.MonoRoot, _services.GetEnv, _services.ExeDir);
         outcome.Notes.AddRange(nameSource.Notes);
@@ -144,6 +158,9 @@ public sealed class OverlayPublisher : IPublisher
                 outcome.Deleted.Add(rel);
             }
         }
+
+        if (plan.Monsters?.Anchors is { } anchors)
+            PublishJson.WriteIfChanged(Analysis.Analyzer.AnchorsPath(layout), PublishJson.Render(anchors));
 
         if (db != null && outcome.Written.Count + outcome.Deleted.Count > 0)
             ObserverMeta.Set(db, ObserverMeta.LastWrite, now.ToString("O"));
@@ -188,7 +205,7 @@ public sealed class OverlayPublisher : IPublisher
         if (!git.HeadAttached()) { outcome.CommitNote = "HEAD is detached"; return; }
         if (git.OperationInProgress()) { outcome.CommitNote = "a rebase or merge is in progress"; return; }
 
-        var message = CommitMessage(plan);
+        var message = CommitMessage(plan, NewSpotsSinceHead(git, layout));
         var result = git.CommitOnly(paths, message);
         if (result.Code != 0)
         {
@@ -201,7 +218,32 @@ public sealed class OverlayPublisher : IPublisher
         if (db != null) ObserverMeta.Set(db, ObserverMeta.LastCommit, now.ToString("O"));
     }
 
-    public static string CommitMessage(PublishPlan plan)
+    /// <summary>Spawn spots in the monster file that the committed version doesn't have.</summary>
+    private static int NewSpotsSinceHead(GitRepo git, OverlayLayout layout)
+    {
+        var path = layout.FilePath(OverlayLayout.MonsterFile);
+        if (!File.Exists(path)) return 0;
+        var now = Ids(File.ReadAllText(path));
+        var head = git.Run("show", "HEAD:" + layout.RepoRelative(OverlayLayout.MonsterFile));
+        var before = head.Code == 0 ? Ids(head.Out) : new HashSet<string>();
+        return now.Count(id => !before.Contains(id));
+
+        static HashSet<string> Ids(string text)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                if (JsonNode.Parse(text)?["spots"] is JsonArray spots)
+                    foreach (var s in spots.OfType<JsonObject>())
+                        if (s["id"]?.GetValue<string>() is { } id) ids.Add(id);
+            }
+            catch (System.Text.Json.JsonException) { }
+
+            return ids;
+        }
+    }
+
+    public static string CommitMessage(PublishPlan plan, int newSpawnSpots = 0)
     {
         int C(params string[] codes) => codes.Sum(c => plan.Counts.TryGetValue(c, out var n) ? n : 0);
         var parts = new List<string>();
@@ -212,6 +254,7 @@ public sealed class OverlayPublisher : IPublisher
         Add("+", C("teleport-new"), "teleports");
         Add("~", C("npc-moved", "dest-mismatch", "recall-mismatch"), "moved");
         Add("-", C("absent"), "absent");
+        Add("+", newSpawnSpots, "spawn spots");
         return "observer: " + (parts.Count == 0 ? "update" : string.Join(", ", parts));
     }
 }

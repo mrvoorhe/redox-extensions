@@ -159,6 +159,26 @@ public sealed class IgnoreList
     private static string? StringOf(JsonNode? n) =>
         n is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
 
+    /// <summary>The first <c>match</c> rule of <c>"type": "Monster"</c> that drops a monster name (MonsterRecorder.md §4.4):
+    /// its sightings are left out everywhere.</summary>
+    public Rule? MonsterRule(string name) => Rules.FirstOrDefault(r => r.Id == null
+        && string.Equals(r.Type, "Monster", StringComparison.OrdinalIgnoreCase)
+        && (r.Name != null || r.NameRx != null)
+        && (r.Name == null || string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))
+        && (r.NameRx == null || SafeMatch(r.NameRx, name)));
+
+    public bool DropsMonster(string name) => MonsterRule(name) != null;
+
+    /// <summary>The <c>id</c> rule that drops one spawn spot, if any.</summary>
+    public Rule? SpotRule(string spotId) =>
+        Rules.FirstOrDefault(r => r.Id != null && string.Equals(r.Id, spotId, StringComparison.OrdinalIgnoreCase));
+
+    private static bool SafeMatch(Regex rx, string text)
+    {
+        try { return rx.IsMatch(text); }
+        catch (RegexMatchTimeoutException) { return false; }
+    }
+
     public Applied Apply(IEnumerable<PlannedItem> items)
     {
         var all = items.ToList();

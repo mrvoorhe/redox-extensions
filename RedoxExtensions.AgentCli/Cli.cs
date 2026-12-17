@@ -108,6 +108,15 @@ public partial class Cli
                                        are hex (F7B0 game events, F7B1 game actions) or "all".  Resets on reload.
           worldrec [status|on|off]     World Recorder: show it (default), or turn recording on or off for every
                                        client on the machine (on/off need rw).  Docs: Feature-WorldRecorder.md
+          worldrec mobs [status|on|off]
+                                       Its monster recording (mob records): show it (the status's "mobs"
+                                       object), or turn it on or off for every client on the machine (needs rw)
+          mobs where|density|near|along|avoid|missed|names|stats ...
+                                       Monster spawn spots (navdata/overlay/<server>/monsters/spawns.observed.json):
+                                       where a monster was seen, where most of it is, what a route or meta passes.
+                                       Offline (near --char <Char> asks that client for the position).  JSON out.
+                                       'rectl mobs help' lists the commands and options.  Docs: the mono repo's
+                                       docs/design/MonsterRecorder.md
           exec <text> [--wait <regex>] [--kinds <k1,k2>]
                                        Run a chat command as if typed, optionally wait for a matching event
           events [--since <seq>] [--kinds <k1,k2>] [--max <n>]
@@ -229,6 +238,8 @@ public partial class Cli
     {
         try
         {
+            if (args.Length > 0 && args[0].Equals("mobs", StringComparison.OrdinalIgnoreCase))
+                return this.Mobs(args[1..]);
             return this.RunParsed(Arguments.Parse(args));
         }
         catch (ArgumentException e)
@@ -628,9 +639,18 @@ public partial class Cli
     private int WorldRec(BridgeInstance instance, Arguments parsed)
     {
         var action = parsed.Positionals.Count > 0 ? parsed.Positionals[0].ToLowerInvariant() : "status";
-        if (parsed.Positionals.Count > 1 || (action != "status" && action != "on" && action != "off"))
+        var max = 1;
+        if (action == "mobs")
         {
-            this._err.WriteLine("Use: rectl worldrec [status|on|off]");
+            var sub = parsed.Positionals.Count > 1 ? parsed.Positionals[1].ToLowerInvariant() : "status";
+            action = sub is "status" or "on" or "off" ? "mobs-" + sub : "?";
+            max = 2;
+        }
+
+        if (parsed.Positionals.Count > max || (action != "status" && action != "on" && action != "off"
+                                               && action != "mobs-status" && action != "mobs-on" && action != "mobs-off"))
+        {
+            this._err.WriteLine("Use: rectl worldrec [status|on|off] | rectl worldrec mobs [status|on|off]");
             return ExitUsage;
         }
 

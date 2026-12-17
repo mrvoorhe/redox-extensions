@@ -271,4 +271,57 @@ public class IngestTests
         using var db = _sb.OpenDb();
         Assert.That(ObserverDb.Scalar(db, "PRAGMA journal_mode"), Is.EqualTo("wal"));
     }
+
+    [Test]
+    public void MobRecordsV2AreIngestedAndOtherV2TypesAreUnknown()
+    {
+        Spool.Write(_sb.SpoolFile("2026-12-01.4242.jsonl"),
+            Spool.Session(4242),
+            "{\"v\":2,\"type\":\"mob\",\"t\":\"2026-12-01T18:30:05.000Z\",\"id\":2147483700,\"wcid\":12345,\"name\":\"Grievver\"," +
+            "\"at\":{\"cell\":\"A9B40022\",\"x\":101.20,\"y\":33.75,\"z\":42.10},\"heading\":90.00,\"level\":80,\"species\":\"Grievver\"," +
+            "\"gameHour\":5.3,\"still\":true}",
+            "{\"v\":2,\"type\":\"mob\",\"t\":\"2026-12-01T18:30:06.000Z\",\"id\":7,\"name\":\"Rabbit\"," +
+            "\"at\":{\"cell\":\"A9B40022\",\"x\":1,\"y\":2,\"z\":3},\"source\":\"mobsurvey\"}",
+            "{\"v\":2,\"type\":\"sight\",\"t\":\"2026-12-01T18:30:07.000Z\"}",
+            "{\"v\":3,\"type\":\"mob\",\"t\":\"2026-12-01T18:30:08.000Z\"}");
+        using var db = _sb.OpenDb();
+        var result = Ingest(db);
+
+        Assert.That(DbDump.Count(db, "mob_sighting"), Is.EqualTo(2));
+        Assert.That(result.SkippedUnknown, Is.EqualTo(2));
+        Assert.That(ObserverDb.Scalar(db, "SELECT level FROM mob_sighting WHERE name='Grievver'"), Is.EqualTo(80));
+        Assert.That(ObserverDb.Scalar(db, "SELECT still FROM mob_sighting WHERE name='Grievver'"), Is.EqualTo(1));
+        Assert.That(ObserverDb.Scalar(db, "SELECT source FROM mob_sighting WHERE name='Grievver'"), Is.EqualTo("spool"));
+        Assert.That(ObserverDb.Scalar(db, "SELECT source FROM mob_sighting WHERE name='Rabbit'"), Is.EqualTo("mobsurvey"));
+        Assert.That(ObserverDb.Scalar(db, "SELECT game_hour FROM mob_sighting WHERE name='Rabbit'"), Is.EqualTo(DBNull.Value).Or.Null);
+    }
+
+    [Test]
+    public void ObserverMobsQueriesTheDatabase()
+    {
+        var lines = new System.Collections.Generic.List<string> { Spool.Session(4242) };
+        for (var i = 0; i < 3; i++)
+            lines.Add($"{{\"v\":2,\"type\":\"mob\",\"t\":\"2026-12-01T18:3{i}:05.000Z\",\"id\":{100 + i},\"name\":\"Grievver\"," +
+                      "\"at\":{\"cell\":\"A9B40022\",\"x\":101.2,\"y\":33.75,\"z\":42.1},\"gameHour\":5.3,\"still\":true}");
+        Spool.Write(_sb.SpoolFile("2026-12-01.4242.jsonl"), lines.ToArray());
+        using (var db = _sb.OpenDb())
+            Ingest(db);
+
+        var now = () => new DateTime(2026, 12, 3, 0, 0, 0, DateTimeKind.Utc);
+        string Run(params string[] args)
+        {
+            var output = new StringWriter();
+            var error = new StringWriter();
+            var all = new System.Collections.Generic.List<string>(args) { "--db", _sb.DbPath, "--spool", _sb.Spool };
+            var exit = RedoxExtensions.Observer.Analysis.MobCommands.Run(all.ToArray(), _ => null, _sb.Root, output, error, now);
+            Assert.That(exit, Is.EqualTo(0), error.ToString());
+            return output.ToString();
+        }
+
+        Assert.That(System.Text.Json.Nodes.JsonNode.Parse(Run("stats"))!["sightings"]!.GetValue<int>(), Is.EqualTo(3));
+        var explain = System.Text.Json.Nodes.JsonNode.Parse(Run("explain", "obs-mobspot-a9b4-1"))!;
+        Assert.That(explain["sightingsList"]!.AsArray(), Has.Count.EqualTo(3));
+        var fresh = System.Text.Json.Nodes.JsonNode.Parse(Run("new"))!;
+        Assert.That(fresh["names"]![0]!["name"]!.GetValue<string>(), Is.EqualTo("Grievver"));
+    }
 }

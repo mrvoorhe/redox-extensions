@@ -14,6 +14,7 @@ namespace RedoxExtensions.Observer
         private const string UsageText = """
             usage: RedoxExtensions.Observer <command> [options]
               run | stop | status | rebuild | analyse [--dry-run] | publish [--no-commit] | explain <id|name>
+              mobs <where|density|near|along|avoid|missed|names|stats|explain|new> ...  (mobs help)
             options: --spool <dir> --mono-root <dir> --db <file> --server <name> --mutex-name <name>
             run options: --idle-minutes <n> --client-process <name> --debounce-ms <n> --poll-seconds <n>
             """;
@@ -28,6 +29,10 @@ namespace RedoxExtensions.Observer
                     if (args.Length != 3) throw new UsageException("set-monoroot <Global.json> <dir>");
                     return ObserverCommands.SetMonoRoot(args[1], args[2]);
                 }
+
+                if (args.Length >= 1 && args[0] == "mobs")
+                    return global::RedoxExtensions.Observer.Analysis.MobCommands.Run(args[1..], Environment.GetEnvironmentVariable,
+                        AppContext.BaseDirectory, Console.Out, Console.Error);
 
                 o = ObserverOptions.Parse(args);
                 o.Resolve(Environment.GetEnvironmentVariable, AppContext.BaseDirectory);

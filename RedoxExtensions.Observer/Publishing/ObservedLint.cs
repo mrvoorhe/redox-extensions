@@ -55,6 +55,12 @@ public static class ObservedLint
             return;
         }
 
+        if (rel == OverlayLayout.MonsterFile)
+        {
+            LintMonsters(rel, data, ids, errs);
+            return;
+        }
+
         var m = SchemaRx.Match(Str(data["schema"]) ?? "");
         var fileKind = rel.Contains("avoid") ? "avoid" : Path.GetFileName(rel).Split('.')[0];
         if (!m.Success || m.Groups[1].Value != fileKind)
@@ -96,6 +102,66 @@ public static class ObservedLint
             CheckObservedFields(e, where, errs);
             if (fileKind == "avoid") CheckAvoid(e, where, errs);
             else CheckOp(e, fileKind, where, errs);
+        }
+    }
+
+    private static readonly string[] SpotKinds = { "fixed", "mixed", "unknown" };
+    private static readonly string[] SpotQualities = { "ok", "moving", "seed" };
+
+    /// <summary><c>monsters/spawns.observed.json</c> (MonsterRecorder.md §5): schema, unique kebab ids, Pos, nav, names
+    /// with counts, evidence, 8 hour buckets.</summary>
+    private static void LintMonsters(string rel, JsonObject data, Dictionary<string, string> ids, List<string> errs)
+    {
+        if (Str(data["schema"]) != "redox-navoverlay/monster-spawns/1")
+        {
+            errs.Add($"{rel}: schema must be redox-navoverlay/monster-spawns/1");
+            return;
+        }
+
+        if (data["spots"] is not JsonArray spots)
+        {
+            errs.Add($"{rel}: needs a spots list");
+            return;
+        }
+
+        for (var i = 0; i < spots.Count; i++)
+        {
+            var where = $"{rel}[{i}]";
+            if (spots[i] is not JsonObject s)
+            {
+                errs.Add($"{where}: must be an object");
+                continue;
+            }
+
+            var id = Str(s["id"]);
+            if (id == null || !KebabRx.IsMatch(id) || !id.StartsWith("obs-mobspot-", StringComparison.Ordinal))
+                errs.Add($"{where}: id must be kebab-case obs-mobspot-<landblock>-<n>");
+            else if (ids.TryGetValue(id, out var other))
+                errs.Add($"{where}: duplicate id {id} (also in {other})");
+            else
+                ids[id] = rel;
+
+            CheckPos(s["at"], where + ".at", errs);
+            if (!(s["nav"] is JsonArray nav && nav.Count == 3 && nav.All(IsNum)))
+                errs.Add($"{where}: nav must be [ew, ns, z]");
+            if (Str(s["kind"]) is not { } kind || !SpotKinds.Contains(kind))
+                errs.Add($"{where}: kind must be fixed, mixed or unknown");
+            if (Str(s["quality"]) is not { } quality || !SpotQualities.Contains(quality))
+                errs.Add($"{where}: quality must be ok, moving or seed");
+            if (!(s["hours"] is JsonArray h && h.Count == 8 && h.All(IsNum)))
+                errs.Add($"{where}: hours must be 8 numbers");
+            if (s["names"] is not JsonArray names || names.Count == 0)
+            {
+                errs.Add($"{where}: needs a names list");
+            }
+            else
+            {
+                foreach (var n in names)
+                    if (!(n is JsonObject no && Str(no["name"]) is { Length: > 0 } && IsNum(no["count"])))
+                        errs.Add($"{where}: each name needs a name and a count");
+            }
+
+            CheckObservedFields(s, where, errs);
         }
     }
 

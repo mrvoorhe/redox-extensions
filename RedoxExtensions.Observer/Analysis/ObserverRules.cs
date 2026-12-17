@@ -70,6 +70,43 @@ public static class ObserverRules
     public const double AvoidZLow = -2.0;
     public const double AvoidZHigh = 3.0;
 
+    // MonsterRecorder.md §4.2 monster spawn spots
+    /// <summary>A sighting joins the nearest spot whose median is within this distance (x/y).</summary>
+    public const double SpotRadius = 4.0;
+
+    /// <summary>Spots whose medians end up closer than this merge (the older id stays).</summary>
+    public const double SpotMerge = 2.5;
+
+    /// <summary>A spot whose sightings form two groups (2+ each) farther apart than this splits.</summary>
+    public const double SpotSplit = 8.0;
+
+    /// <summary>Outdoors, sightings this far apart in height are different spots (a cliff top and the ground below).</summary>
+    public const double SpotOutdoorZ = 10.0;
+
+    /// <summary>Indoors, sightings this far apart in height are on different floors.</summary>
+    public const double SpotIndoorZ = 3.0;
+
+    public const double WeightStill = 1.0;
+    public const double WeightUnknown = 0.5;
+    public const double WeightMoving = 0.2;
+    public const double WeightSeed = 0.5;
+
+    /// <summary>A spot is <c>fixed</c> when one name has this share of 3+ sightings.</summary>
+    public const double FixedShare = 0.95;
+    public const int FixedMinSightings = 3;
+
+    /// <summary>A spot is <c>mixed</c> when two or more names each have this share.</summary>
+    public const double MixedShare = 0.05;
+
+    /// <summary>A session visited an outdoor spot when the player stood in a 24 m square whose centre is this close.</summary>
+    public const double SpotVisitMeters = 60.0;
+
+    /// <summary>Game-hour buckets per day: 8 of 2 AC hours each (an AC day has 16 hours).</summary>
+    public const int HourBuckets = 8;
+
+    /// <summary>The first recorder version that writes <c>mob</c> records; only its sessions count as visits.</summary>
+    public const string MobRecorderVersion = "1.1.0";
+
     /// <summary>Parts of a gem's name that say it is tied to one character (never published).</summary>
     public static readonly string[] TiedGemHints =
     {

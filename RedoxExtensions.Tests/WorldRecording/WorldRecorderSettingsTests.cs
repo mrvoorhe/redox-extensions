@@ -108,6 +108,44 @@ public class WorldRecorderSettingsTests
     }
 
     [Test]
+    public void MobsDefaultsToOnWithNoDistanceLimit()
+    {
+        this.Write("{\"enabled\": true}");
+
+        var settings = WorldRecorderSettings.Load(this._path);
+        Assert.That(settings.Mobs, Is.True);
+        Assert.That(settings.MobsNear, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void MobsAndMobsNearAreRead()
+    {
+        this.Write("{\"mobs\": false, \"mobsNear\": 80}");
+
+        var settings = WorldRecorderSettings.Load(this._path);
+        Assert.That(settings.Mobs, Is.False);
+        Assert.That(settings.MobsNear, Is.EqualTo(80));
+        Assert.That(settings.Enabled, Is.True);
+    }
+
+    [Test]
+    public void SetMobsRewritesOnlyMobs()
+    {
+        this.Write("{\"enabled\": false, \"mobsNear\": 50, \"observer\": {\"monoRoot\": \"/m\"}}");
+
+        WorldRecorderSettings.SetMobs(this._path, false);
+        var json = JObject.Parse(File.ReadAllText(this._path));
+        Assert.That((bool)json["mobs"], Is.False);
+        Assert.That((bool)json["enabled"], Is.False);
+        Assert.That((double)json["mobsNear"], Is.EqualTo(50));
+        Assert.That((string)json["observer"]["monoRoot"], Is.EqualTo("/m"));
+
+        WorldRecorderSettings.SetMobs(this._path, true);
+        Assert.That(WorldRecorderSettings.Load(this._path).Mobs, Is.True);
+        Assert.That(WorldRecorderSettings.Load(this._path).Enabled, Is.False);
+    }
+
+    [Test]
     public void SetEnabledCreatesTheFileAndFolder()
     {
         WorldRecorderSettings.SetEnabled(this._path, false);

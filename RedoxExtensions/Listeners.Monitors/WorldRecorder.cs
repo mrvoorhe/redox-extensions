@@ -51,6 +51,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
     private DateTime _nextReload = DateTime.MinValue;
     private DateTime _nextObserve = DateTime.MinValue;
     private int _samplePending;
+    private int _mobReadPending;
     private bool _disposed;
     private Dictionary<int, string> _spellNames;
 
@@ -81,6 +82,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
         REPlugin.Instance.Events.Decal.ChangePortalMode += this.Decal_ChangePortalMode;
         REPlugin.Instance.Events.Decal.ClientDispatch += this.Decal_ClientDispatch;
         REPlugin.Instance.CharacterFilter.Logoff += this.CharacterFilter_Logoff;
+        REPlugin.Instance.CoreManager.WorldFilter.ReleaseObject += this.WorldFilter_ReleaseObject;
 
         this._timer = new Timer(this.Tick, null, TimeSpan.FromSeconds(2), TickInterval);
     }
@@ -100,6 +102,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             REPlugin.Instance.Events.Decal.ChangePortalMode -= this.Decal_ChangePortalMode;
             REPlugin.Instance.Events.Decal.ClientDispatch -= this.Decal_ClientDispatch;
             REPlugin.Instance.CharacterFilter.Logoff -= this.CharacterFilter_Logoff;
+            REPlugin.Instance.CoreManager.WorldFilter.ReleaseObject -= this.WorldFilter_ReleaseObject;
         }
         catch (Exception)
         {
@@ -138,6 +141,29 @@ public class WorldRecorder : IWorldRecControl, IDisposable
         this.Say("recording " + (enabled ? "on" : "off") + " on every client on this machine (clients pick it up within 30 s)");
     }
 
+    public void MobsStatus()
+    {
+        foreach (var line in this.GetStatus().ToMobLines())
+            this.Say(line.TrimStart());
+    }
+
+    public void SetMobs(bool mobs)
+    {
+        try
+        {
+            WorldRecorderSettings.SetMobs(this._settingsPath, mobs);
+        }
+        catch (Exception e)
+        {
+            this.Say("can't write " + this._settingsPath + " : " + e.Message);
+            return;
+        }
+
+        this.Reload();
+        var note = mobs && !this.Settings().Enabled ? " (recording itself is off: /re worldrec on)" : string.Empty;
+        this.Say("monster recording " + (mobs ? "on" : "off") + " on every client on this machine (clients pick it up within 30 s)" + note);
+    }
+
     #endregion
 
     /// <summary>Any thread.</summary>
@@ -150,11 +176,17 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             MonoRootSet = !WorldRecorderSettings.IsBlank(settings.MonoRoot),
             ObserverRunning = ObserverProcess.IsObserverRunning(),
             Warning = settings.Warning,
+            Mobs = settings.Mobs,
+            MobsNear = settings.MobsNear,
         };
 
         lock (this._lock)
         {
             status.Sightings = this._core.SightingsWritten;
+            status.MobRecords = this._core.MobsWritten;
+            status.MobNames = this._core.MobNames;
+            status.MobsPending = this._core.MobsPending;
+            status.LastMobWriteUtc = this._core.LastMobWriteUtc;
             status.Visits = this._core.VisitsStarted;
             status.Teleports = this._core.TeleportsWritten;
             status.LastStartedUtc = this._launcher.LastStartedAt;
@@ -250,6 +282,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             }
 
             this.QueueSample();
+            this.QueueMobReads();
         }
         catch (Exception e)
         {
@@ -266,6 +299,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
                 return;
             this._settings = settings;
             this._core.ApplyEnabled(settings.Enabled);
+            this._core.ApplyMobs();
         }
 
         this.CheckObserver(settings);
@@ -316,6 +350,41 @@ public class WorldRecorder : IWorldRecControl, IDisposable
         }));
     }
 
+    /// <summary>The second read of the monsters whose 2 s are up, on the game thread (MonsterRecorder.md §3.2).</summary>
+    private void QueueMobReads()
+    {
+        List<int> due;
+        lock (this._lock)
+            due = this._core.MobsDue();
+        if (due.Count == 0 || Interlocked.Exchange(ref this._mobReadPending, 1) == 1)
+            return;
+
+        REPlugin.Instance.Dispatch.LegacyGameThread.QueueAction(new Dispatching.Legacy.DispatchedActionDelegate(() =>
+        {
+            try
+            {
+                foreach (var id in due)
+                {
+                    var wo = REPlugin.Instance.WorldFilter[id];
+                    var read = wo == null ? null : ReadMobAgain(wo);
+                    lock (this._lock)
+                    {
+                        if (!this._disposed)
+                            this._core.OnMobRead(id, read);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                REPlugin.Instance?.Error?.LogError(e);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref this._mobReadPending, 0);
+            }
+        }));
+    }
+
     private Pos PlayerPosition()
     {
         var actions = REPlugin.Instance.Actions;
@@ -337,6 +406,20 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             var wo = e.New;
             if (wo == null)
                 return;
+
+            if (wo.ObjectClass == ObjectClass.Monster)
+            {
+                lock (this._lock)
+                {
+                    if (!this._core.MobsEnabled)
+                        return;
+                }
+
+                var mob = ReadMob(wo);
+                lock (this._lock)
+                    this._core.OnMobCreate(mob);
+                return;
+            }
 
             var objectClass = wo.ObjectClass.ToString();
             lock (this._lock)
@@ -412,6 +495,23 @@ public class WorldRecorder : IWorldRecControl, IDisposable
         }
     }
 
+    private void WorldFilter_ReleaseObject(object sender, ReleaseObjectEventArgs e)
+    {
+        try
+        {
+            var wo = e.Released;
+            if (wo == null || wo.ObjectClass != ObjectClass.Monster)
+                return;
+
+            lock (this._lock)
+                this._core.OnRelease(wo.Id);
+        }
+        catch (Exception ex)
+        {
+            REPlugin.Instance?.Error?.LogError(ex);
+        }
+    }
+
     private void CharacterFilter_Logoff(object sender, LogoffEventArgs e)
     {
         try
@@ -477,6 +577,60 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             info.Heading = heading;
 
         return info;
+    }
+
+    /// <summary>A monster at <c>CreateObject</c>.  Level and species are usually there only after an appraisal (the
+    /// recorder never asks for one); 0 means unknown.</summary>
+    private static MobInfo ReadMob(WorldObject wo)
+    {
+        var info = new MobInfo
+        {
+            Id = wo.Id,
+            Wcid = wo.Type,
+            Name = wo.Name,
+            GameHour = GameClock.CurrentHour(),
+        };
+
+        // 0 = Decal has no value: unknown, not "no flags".
+        var behavior = wo.Values(LongValueKey.Behavior, 0);
+        if (behavior != 0)
+            info.Behavior = behavior;
+        info.CreateFlags2 = wo.Values(LongValueKey.CreateFlags2, 0);
+
+        var landcell = wo.Values(LongValueKey.Landblock);
+        if (landcell != 0)
+        {
+            var raw = wo.RawCoordinates();
+            info.At = Pos.FromLandcell(landcell, raw.X, raw.Y, raw.Z);
+        }
+
+        var heading = wo.Values(DoubleValueKey.Heading, double.NaN);
+        if (!double.IsNaN(heading))
+            info.Heading = heading;
+
+        var level = wo.Values(LongValueKey.CreatureLevel, 0);
+        if (level > 0)
+            info.Level = level;
+        info.Species = CreatureSpecies.Name(wo.Values(LongValueKey.Species, 0));
+        return info;
+    }
+
+    /// <summary>The second read: position, and level/species if an appraisal has come in meanwhile.</summary>
+    private static MobRead ReadMobAgain(WorldObject wo)
+    {
+        var read = new MobRead();
+        var landcell = wo.Values(LongValueKey.Landblock);
+        if (landcell != 0)
+        {
+            var raw = wo.RawCoordinates();
+            read.At = Pos.FromLandcell(landcell, raw.X, raw.Y, raw.Z);
+        }
+
+        var level = wo.Values(LongValueKey.CreatureLevel, 0);
+        if (level > 0)
+            read.Level = level;
+        read.Species = CreatureSpecies.Name(wo.Values(LongValueKey.Species, 0));
+        return read;
     }
 
     /// <summary>In the character's main pack or one of its side packs.</summary>

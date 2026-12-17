@@ -433,7 +433,7 @@ public static class ObserverCommands
 
             if (db == null) return Ok;
 
-            foreach (var t in new[] { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event", "entity", "verdict" })
+            foreach (var t in new[] { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event", "entity", "verdict", "mob_sighting", "mob_spot" })
                 output.WriteLine($"{t}: {ObserverDb.Count(db, t)}");
             output.WriteLine($"skipped unknown: {progress.Values.Sum(p => p.SkU)}");
             output.WriteLine($"skipped malformed: {progress.Values.Sum(p => p.SkM)}");

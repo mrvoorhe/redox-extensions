@@ -488,6 +488,7 @@ internal static class RedoxExtensionsHandler
         chat.WriteLine("  recorder|rec start [timeout] - Records this character's event log to a file for later analysis (timeout like 30s, 5m, 4.5h; default 5h).  A running recording is closed and a new one started.");
         chat.WriteLine("  recorder|rec stop [delay] - Stops the recording now, or after [delay].  Does nothing when not recording.  recorder|rec status shows it.");
         chat.WriteLine("  worldrec [status|on|off] - Records the objects, visits and teleports this client sees to a spool file for the World Observer.  on|off applies to every client on this machine; status shows this client's counts and the Observer.");
+        chat.WriteLine("  worldrec mobs [status|on|off] - Records where monsters are first seen (on by default), for the monster spawn spots.  on|off applies to every client on this machine.");
         chat.WriteLine("  switch <name> [command] - Logs out and logs in <name> on this account (via Mag-Filter), then runs [command] on it.");
         chat.WriteLine("  rotation start <run cmd> | <final cmd> | <main> | <char> ... - Runs <run cmd> on each character in turn (switching between them), then <final cmd> on <main>; resumes after a client crash.  rotation done|status|stop");
         chat.WriteLine("  track                   - Starts/resets bank tracking (records a baseline).");

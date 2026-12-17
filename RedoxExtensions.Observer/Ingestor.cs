@@ -290,10 +290,18 @@ internal sealed class RecordWriter
             if (root.ValueKind != JsonValueKind.Object) return LineResult.Malformed;
             if (!root.TryGetProperty("v", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var ver))
                 return LineResult.Malformed;
-            if (ver != 1) return LineResult.Unknown;
+            if (ver is not (1 or 2)) return LineResult.Unknown;
             if (!root.TryGetProperty("type", out var ty) || ty.ValueKind != JsonValueKind.String) return LineResult.Malformed;
             try
             {
+                // Version 2 adds the mob record (MonsterRecorder.md §3.2); every other type is still version 1.
+                if (ver == 2)
+                {
+                    if (ty.GetString() != "mob") return LineResult.Unknown;
+                    Mob(root);
+                    return LineResult.Ok;
+                }
+
                 switch (ty.GetString())
                 {
                     case "session": Session(root); break;
@@ -382,6 +390,24 @@ internal sealed class RecordWriter
             "VALUES($f,$t,$id,$w,$n,$c,$cell,$x,$y,$z,$h)",
             ("$t", t), ("$id", id), ("$w", OptLong(r, "wcid")), ("$n", OptStr(r, "name")), ("$c", OptStr(r, "class")),
             ("$cell", at.Cell), ("$x", at.X), ("$y", at.Y), ("$z", at.Z), ("$h", OptDouble(r, "heading")));
+    }
+
+    private static bool? OptBool(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var p) ? p.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
+
+    private void Mob(JsonElement r)
+    {
+        var t = ReqStr(r, "t");
+        var id = ReqLong(r, "id");
+        var name = ReqStr(r, "name");
+        var at = ReqPos(r, "at");
+        var still = OptBool(r, "still");
+        Run("INSERT INTO mob_sighting(file_id, t, obj_id, wcid, name, species, level, cell, x, y, z, heading, game_hour, still, source) " +
+            "VALUES($f,$t,$id,$w,$n,$sp,$lv,$cell,$x,$y,$z,$h,$gh,$st,$src)",
+            ("$t", t), ("$id", id), ("$w", OptLong(r, "wcid")), ("$n", name), ("$sp", OptStr(r, "species")),
+            ("$lv", OptLong(r, "level")), ("$cell", at.Cell), ("$x", at.X), ("$y", at.Y), ("$z", at.Z),
+            ("$h", OptDouble(r, "heading")), ("$gh", OptDouble(r, "gameHour")),
+            ("$st", still.HasValue ? (still.Value ? 1 : 0) : null), ("$src", OptStr(r, "source") ?? "spool"));
     }
 
     private void Visit(JsonElement r)

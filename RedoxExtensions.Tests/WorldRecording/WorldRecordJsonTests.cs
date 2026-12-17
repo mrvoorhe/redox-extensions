@@ -91,7 +91,7 @@ public class WorldRecordJsonTests
         Assert.That(e.GetProperty("type").GetString(), Is.EqualTo("session"));
         Assert.That(e.GetProperty("t").GetString(), Is.EqualTo("2026-12-01T18:04:05.123Z"));
         Assert.That(e.GetProperty("event").GetString(), Is.EqualTo("start"));
-        Assert.That(e.GetProperty("recorder").GetString(), Is.EqualTo("1.0.0"));
+        Assert.That(e.GetProperty("recorder").GetString(), Is.EqualTo("1.1.0"), "1.1.0 writes mob records");
         Assert.That(e.GetProperty("pid").GetInt32(), Is.EqualTo(4242));
         Assert.That(Shape(e), Is.EqualTo(Shape(FixtureShapes()["session"])));
     }

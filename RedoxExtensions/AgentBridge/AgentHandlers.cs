@@ -47,8 +47,9 @@ internal static class AgentHandlers
     }
 
     /// <summary>
-    /// <c>"action": "status"|"on"|"off"</c> (default status).  on/off turn the World Recorder on or off for every
-    /// client on the machine (they write Global.json) and need write mode.  Returns the recorder's status.
+    /// <c>"action": "status"|"on"|"off"|"mobs-status"|"mobs-on"|"mobs-off"</c> (default status).  on/off turn the World
+    /// Recorder, mobs-on/mobs-off its monster recording, on or off for every client on the machine (they write
+    /// Global.json) and need write mode.  Returns the recorder's status (monsters in its <c>mobs</c> object).
     /// </summary>
     private static object WorldRec(IDictionary<string, object> request)
     {
@@ -63,8 +64,15 @@ internal static class AgentHandlers
                 RequireWriteMode();
                 recorder.SetEnabled(action == "on");
                 break;
+            case "mobs-status":
+                break;
+            case "mobs-on":
+            case "mobs-off":
+                RequireWriteMode();
+                recorder.SetMobs(action == "mobs-on");
+                break;
             default:
-                throw new ArgumentException($"Unknown worldrec action '{action}'.  Use status, on or off");
+                throw new ArgumentException($"Unknown worldrec action '{action}'.  Use status, on, off, mobs-status, mobs-on or mobs-off");
         }
 
         return recorder.GetStatus().ToDictionary();

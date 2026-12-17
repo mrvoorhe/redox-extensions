@@ -12,6 +12,14 @@ public sealed class WorldRecStatus
     public int Sightings { get; set; }
     public int Visits { get; set; }
     public int Teleports { get; set; }
+
+    /// <summary><c>mobs</c> in Global.json (monster recording); it records only while <see cref="Enabled"/> too.</summary>
+    public bool Mobs { get; set; } = true;
+    public double MobsNear { get; set; }
+    public int MobRecords { get; set; }
+    public int MobNames { get; set; }
+    public int MobsPending { get; set; }
+    public DateTime? LastMobWriteUtc { get; set; }
     public DateTime? LastWriteUtc { get; set; }
     public bool ObserverRunning { get; set; }
     public bool MonoRootSet { get; set; }
@@ -31,6 +39,7 @@ public sealed class WorldRecStatus
         ["sightings"] = this.Sightings,
         ["visits"] = this.Visits,
         ["teleports"] = this.Teleports,
+        ["mobs"] = this.MobsDictionary(),
         ["lastWrite"] = this.LastWriteUtc.HasValue ? WorldRecordJson.Iso(this.LastWriteUtc.Value) : null,
         ["observerRunning"] = this.ObserverRunning,
         ["observerConfigured"] = this.MonoRootSet,
@@ -49,6 +58,37 @@ public sealed class WorldRecStatus
         },
     };
 
+    /// <summary>The <c>mobs</c> object of the bridge reply.  <c>recording</c> is whether monsters are written now.</summary>
+    public Dictionary<string, object> MobsDictionary() => new Dictionary<string, object>
+    {
+        ["on"] = this.Mobs,
+        ["recording"] = this.Mobs && this.Enabled,
+        ["near"] = this.MobsNear,
+        ["records"] = this.MobRecords,
+        ["names"] = this.MobNames,
+        ["pending"] = this.MobsPending,
+        ["lastWrite"] = this.LastMobWriteUtc.HasValue ? WorldRecordJson.Iso(this.LastMobWriteUtc.Value) : null,
+    };
+
+    /// <summary>The one status line about monsters.</summary>
+    public string MobsLine() => "mobs: " + (this.Mobs ? "on" : "off") + (this.Mobs && !this.Enabled ? " (but recording is off)" : string.Empty)
+                                + ", " + this.MobRecords + " this session";
+
+    /// <summary>What <c>/re worldrec mobs</c> prints.</summary>
+    public List<string> ToMobLines()
+    {
+        var lines = new List<string>
+        {
+            "monster recording " + (this.Mobs ? "on" : "off") + (this.Mobs && !this.Enabled ? " (but recording is off)" : string.Empty)
+            + " (all clients on this machine; /re worldrec mobs on|off)",
+            "  this session : " + this.MobRecords + " mob records, " + this.MobNames + " distinct names" + (this.MobsPending > 0 ? ", " + this.MobsPending + " waiting for their second read" : string.Empty),
+            "  last mob write : " + (this.LastMobWriteUtc.HasValue ? this.LastMobWriteUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "never"),
+        };
+        if (this.MobsNear > 0)
+            lines.Add("  only within " + this.MobsNear.ToString("0.#", CultureInfo.InvariantCulture) + " m of the player (mobsNear)");
+        return lines;
+    }
+
     public List<string> ToLines()
     {
         var lines = new List<string>
@@ -56,6 +96,7 @@ public sealed class WorldRecStatus
             "recording " + (this.Enabled ? "on" : "off") + " (all clients on this machine; /re worldrec on|off)",
             "  spool file : " + (this.SpoolFile ?? "none written yet"),
             "  this session : " + this.Sightings + " sightings, " + this.Visits + " visits, " + this.Teleports + " teleports",
+            "  " + this.MobsLine(),
             "  last write : " + (this.LastWriteUtc.HasValue ? this.LastWriteUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "never"),
         };
 

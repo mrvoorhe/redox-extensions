@@ -195,6 +195,12 @@ Use `--dir` or `REDOX_AGENT_DIR` to point it at a discovery directory directly.
 Exit codes: 0 means success, 1 means the request failed or a wait timed out, 2 means a usage error or no
 single client could be picked.
 
+World Recorder (`Feature-WorldRecorder.md`): `rectl worldrec [status|on|off]` and `rectl worldrec mobs
+[status|on|off]` send the `worldrec` request (actions `status`, `on`, `off`, `mobs-status`, `mobs-on`, `mobs-off`;
+the on/off ones need rw).  `rectl mobs <where|density|near|along|avoid|missed|names|stats> ...` queries the
+published monster spawn spots offline (`rectl mobs help`); only `near --char <Char>` talks to a client, for its
+position.
+
 ### Network messages
 
 `rectl net --server F7B0,F74E --client F7B1` picks the decoded message types to journal as `net` events (`rectl net`

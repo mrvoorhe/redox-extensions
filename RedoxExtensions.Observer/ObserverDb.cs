@@ -6,11 +6,12 @@ namespace RedoxExtensions.Observer;
 /// schema version changes.</summary>
 public static class ObserverDb
 {
-    public const int SchemaVersion = 1;
+    /// <summary>2: monster tables (MonsterRecorder.md §4.1).</summary>
+    public const int SchemaVersion = 2;
 
     /// <summary>Tables whose rows belong to one spool file (deleted when that file is restarted).</summary>
     public static readonly string[] FileTables =
-        { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event" };
+        { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event", "mob_sighting" };
 
     private const string Ddl = """
         CREATE TABLE spool_progress(
@@ -55,7 +56,20 @@ public static class ObserverDb
         CREATE TABLE verdict(
           id INTEGER PRIMARY KEY, entity_id INTEGER, atlas_id TEXT, code TEXT NOT NULL, evidence TEXT,
           first_decided TEXT, last_decided TEXT, published_id TEXT);
+        CREATE TABLE mob_sighting(
+          id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, t TEXT NOT NULL, obj_id INTEGER NOT NULL, wcid INTEGER,
+          name TEXT NOT NULL, species TEXT, level INTEGER, cell TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL,
+          z REAL NOT NULL, heading REAL, game_hour REAL, still INTEGER, source TEXT NOT NULL);
+        CREATE TABLE mob_spot(
+          id INTEGER PRIMARY KEY, stable_id TEXT NOT NULL, landblock TEXT NOT NULL, cell TEXT, x REAL, y REAL, z REAL,
+          spread REAL, sightings INTEGER NOT NULL, days INTEGER NOT NULL, first_seen TEXT, last_seen TEXT,
+          weight REAL, kind TEXT, quality TEXT, visits INTEGER);
+        CREATE TABLE mob_spot_name(
+          spot_id INTEGER NOT NULL, name TEXT NOT NULL, wcids TEXT, sightings INTEGER NOT NULL, first_seen TEXT,
+          last_seen TEXT, level_min INTEGER, level_max INTEGER, species TEXT);
+        CREATE TABLE mob_spot_hours(spot_id INTEGER NOT NULL, bucket INTEGER NOT NULL, sightings INTEGER NOT NULL);
         CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+        CREATE INDEX ix_mob_sighting_file ON mob_sighting(file_id);
         CREATE INDEX ix_session_file ON session(file_id);
         CREATE INDEX ix_sighting_file ON sighting(file_id);
         CREATE INDEX ix_visit_file ON visit(file_id);

@@ -30,6 +30,8 @@ public sealed class WorldRecorderCore
     private readonly Action<string, bool> _emit;
 
     private readonly SightingFilter _sightings;
+    private readonly Func<string> _characterName;
+    private readonly MobTracker _mobs;
     private readonly VisitTracker _visits = new VisitTracker();
     private readonly PortalTracker _portals = new PortalTracker();
     private Pos _lastPlayer;
@@ -43,10 +45,19 @@ public sealed class WorldRecorderCore
         this._server = server;
         this._emit = emit;
         this._sightings = new SightingFilter(settings, characterName);
+        this._characterName = characterName;
+        this._mobs = new MobTracker(utcNow, record => this.Emit(record, false));
     }
 
     public bool Enabled { get; private set; }
     public int SightingsWritten { get; private set; }
+    public int MobsWritten => this._mobs.Written;
+    public int MobNames => this._mobs.DistinctNames;
+    public DateTime? LastMobWriteUtc => this._mobs.LastWriteUtc;
+    public int MobsPending => this._mobs.PendingCount;
+
+    /// <summary>Monster recording is on: recording on and <c>mobs</c> not off.</summary>
+    public bool MobsEnabled => this.Enabled && this._settings().Mobs;
     public int VisitsStarted => this._visits.Started;
     public int TeleportsWritten => this._portals.Written;
     public bool InPortalSpace => this._portals.InPortalSpace;
@@ -68,6 +79,7 @@ public sealed class WorldRecorderCore
             return;
 
         this.CloseOpen();
+        this._mobs.Flush();
         this.Enabled = false;
         this.Emit(WorldRecordJson.Session(this._utcNow(), "stop", this._pid, this._server), false);
     }
@@ -92,7 +104,42 @@ public sealed class WorldRecorderCore
             return;
 
         this.CloseOpen();
+        this._mobs.EndSession();
         this.Emit(WorldRecordJson.Session(this._utcNow(), "logout", this._pid, this._server), false);
+    }
+
+    /// <summary>A monster's <c>CreateObject</c>.  Filtered (MonsterRecorder.md §3.2), then queued for its second read.</summary>
+    public void OnMobCreate(MobInfo m)
+    {
+        if (!this.MobsEnabled || m == null)
+            return;
+        if (MobTracker.Reject(m, this._characterName(), this._lastPlayer, this._settings().MobsNear) != null)
+            return;
+        this._mobs.OnCreate(m, this._utcNow());
+    }
+
+    /// <summary>Ids whose second read is due now.</summary>
+    public List<int> MobsDue() => this._mobs.Due(this._utcNow());
+
+    /// <summary>The second read of a monster (null = it's gone).  Writes its <c>mob</c> record.</summary>
+    public void OnMobRead(int id, MobRead read)
+    {
+        if (this.Enabled)
+            this._mobs.Complete(id, read);
+    }
+
+    /// <summary>An object was destroyed.  A monster still waiting for its second read is written without <c>still</c>.</summary>
+    public void OnRelease(int id)
+    {
+        if (this.Enabled)
+            this._mobs.OnRelease(id);
+    }
+
+    /// <summary>Settings were reread: <c>mobs</c> turned off writes the monsters still waiting.</summary>
+    public void ApplyMobs()
+    {
+        if (this.Enabled && !this._settings().Mobs)
+            this._mobs.Flush();
     }
 
     /// <summary>Cheap pre-check so the caller can skip reading an object's values.</summary>

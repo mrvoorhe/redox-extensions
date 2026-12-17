@@ -261,6 +261,27 @@ public class CliTests
     }
 
     [Test]
+    public void WorldRecMobsSendsTheMobsActions()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+        var actions = new List<string>();
+        bridge.Handlers.Register("worldrec", request =>
+        {
+            actions.Add(MiniJson.GetString(request, "action"));
+            return new Dictionary<string, object> { ["enabled"] = true };
+        });
+
+        Assert.That(this.Run("worldrec", "mobs").Exit, Is.EqualTo(Cli.ExitOk));
+        Assert.That(this.Run("worldrec", "mobs", "off").Exit, Is.EqualTo(Cli.ExitOk));
+        Assert.That(this.Run("worldrec", "mobs", "ON").Exit, Is.EqualTo(Cli.ExitOk));
+        Assert.That(this.Run("worldrec", "mobs", "status").Exit, Is.EqualTo(Cli.ExitOk));
+        Assert.That(this.Run("worldrec", "mobs", "maybe").Exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(this.Run("worldrec", "mobs", "on", "now").Exit, Is.EqualTo(Cli.ExitUsage));
+
+        Assert.That(actions, Is.EqualTo(new[] { "mobs-status", "mobs-off", "mobs-on", "mobs-status" }));
+    }
+
+    [Test]
     public void WorldRecRejectsAnUnknownAction()
     {
         this.StartBridge(100, "Alpha", AgentMode.ReadWrite);

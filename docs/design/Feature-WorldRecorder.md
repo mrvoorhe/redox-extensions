@@ -15,7 +15,13 @@ shapes, file locations, settings and the Observer's command line.
 * `/re worldrec on` / `/re worldrec off` - turns recording **on every client on the machine** (writes
   `Global.json`; each client rereads it every 30 s).  `off` also stops clients from launching the Observer.
 * Bridge request `worldrec` with `"action": "status"|"on"|"off"` (`on`/`off` need write mode).  CLI:
-  `rectl -c <char> worldrec [status|on|off]`.
+  `rectl -c <char> worldrec [status|on|off]`.  The status also says `mobs: on, N this session`.
+* `/re worldrec mobs [status|on|off]` - monster recording (`mob` records) only: its own status (on/off, `mobsNear`,
+  records and distinct names this session, pending 2 s re-reads, last write), or turn it on or off on every client
+  (writes `Global.json` `mobs`).  Off flushes what is pending; `sight` lines go on.  Bridge `worldrec` actions
+  `mobs-status`, `mobs-on`, `mobs-off` (on/off need write mode).  CLI: `rectl -c <char> worldrec mobs [status|on|off]`.
+* Queries on the published spawn spots, offline: `rectl mobs <command>` (see the mono repo's
+  `docs/design/MonsterRecorder.md` §7).
 
 ## Files
 
@@ -37,12 +43,16 @@ All under the plugin install directory `<bin>` (`WrapperUtilities.RedoxExtension
   "enabled": true,
   "classes": ["Npc", "Vendor", "Portal", "Lifestone", "Door"],
   "miscNames": ["Bindstone", "Buffer"],
+  "mobs": true,
+  "mobsNear": 0,
   "observer": { "monoRoot": "X:\\path\\to\\mono-repo" }
 }
 ```
 
 * Newtonsoft camelCase.  Every key optional: `enabled` defaults to `true`, `classes` and `miscNames` to the values
-  above (`miscNames`: substrings, case-insensitive, matched against objects of class `Misc`).
+  above (`miscNames`: substrings, case-insensitive, matched against objects of class `Misc`).  `mobs` (default
+  `true`) records monsters while `enabled` is on; `mobsNear` (metres, default 0 = no limit) records only monsters
+  within that distance of the character.
 * `observer.monoRoot` is written by deploy.  When it is missing the client does not launch the Observer (and says
   so in `status`).
 * `/re worldrec on|off` rewrites only `enabled` and keeps every other key (atomic `.tmp` + replace).
@@ -63,8 +73,8 @@ dungeon values can be negative), rounded to 2 decimals.
 * World object: cell = `wo.Values(LongValueKey.Landblock)` (it holds the full landcell, e.g. `0x01A3027D`), x/y/z =
   `wo.RawCoordinates()`.
 
-Never recorded: objects of class `Player`, character or account names, chat text, monsters.  A name that matches
-the current character's name is dropped as well.
+Never recorded: objects of class `Player`, character or account names, chat text.  Monsters only as `mob` records
+(version 2, below).  A name that matches the current character's name is dropped as well.
 
 ### `session`
 
@@ -141,6 +151,34 @@ later `CreateObject`) more than 1 m from where it was last recorded.
 * `via`: a copy of the last `use`/`useItem`/`cast` record (without `v`) seen within 10 s before entering, else
   `null`.
 
+## Spool records (version 2): `mob`
+
+The recorder (version `1.1.0`) writes one more type, with `"v": 2`.  An Observer that predates it skips the line and
+counts it as unknown; version 1 records are unchanged.
+
+```json
+{"v":2,"type":"mob","t":"...","id":-264683186,"wcid":12345,"name":"Grievver","at":{"cell":"A9B40022","x":101.20,"y":33.75,"z":42.10},
+ "heading":90.00,"level":80,"species":"Grievver","gameHour":5.3,"still":true}
+```
+
+* From `CreateObject` of class `Monster`, once per object id per login session (not again when it moves).  `t` is
+  the `CreateObject` time; the line is written about 2 s later, after a second position read.
+* Left out: pets (`LongValueKey.CreateFlags2` bit `0x08`), monsters that are not attackable
+  (`LongValueKey.Behavior` bit `0x10` clear; a missing Behavior counts as attackable), the character's own name, and
+  monsters farther than `mobsNear` when it is set.
+* `level` (`LongValueKey.CreatureLevel`, omitted when 0) and `species` (`LongValueKey.Species` as a name, e.g.
+  `Olthoi`; omitted when 0) are read at `CreateObject` and again at the second read.  No appraisal is sent.
+* `gameHour`: the in-game hour 0–16 (an AC day has 16 hours of 476.25 s; day is 4–12), floored to 0.1, from the
+  client's tick count.  Omitted when it can't be read.
+* `still`: `true` when the monster moved at most 0.3 m between the two reads, `false` when it moved more, `null` when
+  it was gone by then or more than 200 were waiting (those are written at once).
+* Imported seed data (`meta-tools/mobspawns.py import-survey`, file `<date>.mobsurvey-<hash>.jsonl`) has
+  `"source": "mobsurvey"` and no `wcid`, `level`, `species` or `still`.
+
+The Observer groups `mob` sightings into spawn spots and publishes `navdata/overlay/<server>/monsters/spawns.observed.json`
+(schema `redox-navoverlay/monster-spawns/1`); spot ids are kept in `navdata/learned/<server>/mobspots.anchors.json`.
+Design: the mono repo's `docs/design/MonsterRecorder.md`.
+
 ## Observer command line
 
 `RedoxExtensions.Observer.exe <command> [options]`
@@ -154,6 +192,7 @@ later `CreateObject`) more than 1 m from where it was last recorded.
 | `publish [--no-commit]` | Full analysis, write files, commit now. |
 | `rebuild` | Drop the DB and replay every spool file (live and archived). |
 | `explain <id\|name>` | The evidence behind one output entry.  Read-only. |
+| `mobs <command> ...` | Spawn spot queries (`where`, `density`, `near`, `along`, `avoid`, `missed`, `names`, `stats`, as `rectl mobs`) on the spots as the next publish would write them, plus `explain <spot-id>` (every sighting behind a spot) and `new [--days 7]` (names first seen lately).  JSON.  Read-only. |
 
 Options (all commands): `--spool <dir>`, `--mono-root <dir>`, `--db <file>`, `--server <name>`.
 Test knobs (`run`): `--idle-minutes <n>` (default 15), `--client-process <name>` (default `acclient`),

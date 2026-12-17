@@ -10,7 +10,12 @@ namespace RedoxExtensions.WorldRecording;
 public static class WorldRecordJson
 {
     public const int Version = 1;
-    public const string RecorderVersion = "1.0.0";
+
+    /// <summary>The record version of <c>mob</c> records (an older Observer skips them).</summary>
+    public const int MobVersion = 2;
+
+    /// <summary>1.1.0 and later write <c>mob</c> records.</summary>
+    public const string RecorderVersion = "1.1.0";
 
     public static string Iso(DateTime utc) => utc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
@@ -43,6 +48,28 @@ public static class WorldRecordJson
         r["at"] = at.ToJson();
         if (heading.HasValue)
             r["heading"] = Pos.Round2(heading.Value);
+        return r;
+    }
+
+    /// <summary>A monster's first sighting (version 2).  <paramref name="still"/> null = the check didn't happen.</summary>
+    public static Dictionary<string, object> Mob(DateTime utc, MobInfo m, bool? still)
+    {
+        var r = Base("mob", utc);
+        r["v"] = MobVersion;
+        r["id"] = m.Id;
+        r["wcid"] = m.Wcid;
+        r["name"] = m.Name;
+        r["at"] = m.At.ToJson();
+        if (m.Heading.HasValue)
+            r["heading"] = Pos.Round2(m.Heading.Value);
+        if (m.Level.HasValue && m.Level.Value > 0)
+            r["level"] = m.Level.Value;
+        if (!string.IsNullOrEmpty(m.Species))
+            r["species"] = m.Species;
+        if (m.GameHour.HasValue)
+            r["gameHour"] = Math.Round(m.GameHour.Value, 1);
+        if (still.HasValue)
+            r["still"] = still.Value;
         return r;
     }
 

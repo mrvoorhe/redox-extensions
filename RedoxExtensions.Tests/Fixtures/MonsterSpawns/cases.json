@@ -1,0 +1,1524 @@
+{
+ "about": "Shared cases for meta-tools/mobspawns.py and RedoxExtensions.Nav.MonsterSpawns (MonsterRecorder.md \u00a77): args after \"mobs\" -> expected JSON.  Regenerate only when the semantics change, and review the diff.",
+ "cases": [
+  {
+   "args": [
+    "where",
+    "^Grievver$"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "^Grievver$",
+    "count": 31,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40022",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 14,
+      "lastSeen": "2026-12-14",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b5-1",
+      "nav": [
+       33.6667,
+       42.9333,
+       0.1875
+      ],
+      "landblock": "A9B5",
+      "indoor": false,
+      "cell": "A9B50021",
+      "kind": "fixed",
+      "quality": "seed",
+      "count": 8,
+      "lastSeen": "2026-11-30",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 8,
+        "share": 1.0,
+        "lastSeen": "2026-11-30"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B4002B",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 5,
+      "lastSeen": "2026-12-10",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5,
+        "share": 1.0,
+        "lastSeen": "2026-12-10"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-aab4-1",
+      "nav": [
+       34.0917,
+       42.175,
+       0.175
+      ],
+      "landblock": "AAB4",
+      "indoor": false,
+      "cell": "AAB40002",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 3,
+      "lastSeen": "2026-12-08",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 3,
+        "share": 1.0,
+        "lastSeen": "2026-12-08"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-01a3-1",
+      "nav": [
+       -100.9523,
+       28.2246,
+       -0.375
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A3027D",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 1,
+      "lastSeen": "2026-12-11",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 1,
+        "share": 0.13,
+        "lastSeen": "2026-12-11"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "grievver",
+    "--min-count",
+    "3"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "grievver",
+    "count": 36,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40022",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "lastSeen": "2026-12-14",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b5-1",
+      "nav": [
+       33.6667,
+       42.9333,
+       0.1875
+      ],
+      "landblock": "A9B5",
+      "indoor": false,
+      "cell": "A9B50021",
+      "kind": "fixed",
+      "quality": "seed",
+      "count": 8,
+      "lastSeen": "2026-11-30",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 8,
+        "share": 1.0,
+        "lastSeen": "2026-11-30"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B4002B",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 5,
+      "lastSeen": "2026-12-10",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5,
+        "share": 1.0,
+        "lastSeen": "2026-12-10"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-aab4-1",
+      "nav": [
+       34.0917,
+       42.175,
+       0.175
+      ],
+      "landblock": "AAB4",
+      "indoor": false,
+      "cell": "AAB40002",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 3,
+      "lastSeen": "2026-12-08",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 3,
+        "share": 1.0,
+        "lastSeen": "2026-12-08"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "grievver",
+    "--since",
+    "2026-12-12"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "grievver",
+    "count": 20,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40022",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "lastSeen": "2026-12-14",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "grievver",
+    "--include-moving"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "grievver",
+    "count": 41,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40022",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "lastSeen": "2026-12-14",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b5-1",
+      "nav": [
+       33.6667,
+       42.9333,
+       0.1875
+      ],
+      "landblock": "A9B5",
+      "indoor": false,
+      "cell": "A9B50021",
+      "kind": "fixed",
+      "quality": "seed",
+      "count": 8,
+      "lastSeen": "2026-11-30",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 8,
+        "share": 1.0,
+        "lastSeen": "2026-11-30"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B4002B",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 5,
+      "lastSeen": "2026-12-10",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5,
+        "share": 1.0,
+        "lastSeen": "2026-12-10"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-aab4-1",
+      "nav": [
+       34.0917,
+       42.175,
+       0.175
+      ],
+      "landblock": "AAB4",
+      "indoor": false,
+      "cell": "AAB40002",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 3,
+      "lastSeen": "2026-12-08",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 3,
+        "share": 1.0,
+        "lastSeen": "2026-12-08"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-01a3-2",
+      "nav": [
+       -100.9417,
+       28.2417,
+       -0.3333
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A30281",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 2,
+      "lastSeen": "2026-12-09",
+      "names": [
+       {
+        "name": "Grievver Shredder",
+        "count": 2,
+        "share": 1.0,
+        "lastSeen": "2026-12-09"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-4",
+      "nav": [
+       33.9167,
+       42.4667,
+       0.1667
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40035",
+      "kind": "unknown",
+      "quality": "moving",
+      "count": 2,
+      "lastSeen": "2026-12-13",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 2,
+        "share": 1.0,
+        "lastSeen": "2026-12-13"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-01a3-1",
+      "nav": [
+       -100.9523,
+       28.2246,
+       -0.375
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A3027D",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 1,
+      "lastSeen": "2026-12-11",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 1,
+        "share": 0.13,
+        "lastSeen": "2026-12-11"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "grievver",
+    "--hours",
+    "night"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "grievver",
+    "count": 26,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40022",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "lastSeen": "2026-12-14",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B4002B",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 5,
+      "lastSeen": "2026-12-10",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5,
+        "share": 1.0,
+        "lastSeen": "2026-12-10"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-01a3-1",
+      "nav": [
+       -100.9523,
+       28.2246,
+       -0.375
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A3027D",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 1,
+      "lastSeen": "2026-12-11",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 1,
+        "share": 0.13,
+        "lastSeen": "2026-12-11"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "grievver",
+    "--hours",
+    "6-8"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "grievver",
+    "count": 24,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "cell": "A9B40022",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "lastSeen": "2026-12-14",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-aab4-1",
+      "nav": [
+       34.0917,
+       42.175,
+       0.175
+      ],
+      "landblock": "AAB4",
+      "indoor": false,
+      "cell": "AAB40002",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 3,
+      "lastSeen": "2026-12-08",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 3,
+        "share": 1.0,
+        "lastSeen": "2026-12-08"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-01a3-1",
+      "nav": [
+       -100.9523,
+       28.2246,
+       -0.375
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A3027D",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 1,
+      "lastSeen": "2026-12-11",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 1,
+        "share": 0.13,
+        "lastSeen": "2026-12-11"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "olthoi|shredder",
+    "--indoor"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "olthoi|shredder",
+    "count": 9,
+    "spots": [
+     {
+      "id": "obs-mobspot-01a3-1",
+      "nav": [
+       -100.9523,
+       28.2246,
+       -0.375
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A3027D",
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 7,
+      "lastSeen": "2026-12-11",
+      "names": [
+       {
+        "name": "Olthoi Larva",
+        "count": 7,
+        "share": 0.88,
+        "lastSeen": "2026-12-11"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-01a3-2",
+      "nav": [
+       -100.9417,
+       28.2417,
+       -0.3333
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "cell": "01A30281",
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 2,
+      "lastSeen": "2026-12-09",
+      "names": [
+       {
+        "name": "Grievver Shredder",
+        "count": 2,
+        "share": 1.0,
+        "lastSeen": "2026-12-09"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "where",
+    "grievver",
+    "--landblock",
+    "a9b5"
+   ],
+   "expected": {
+    "command": "where",
+    "regex": "grievver",
+    "count": 8,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b5-1",
+      "nav": [
+       33.6667,
+       42.9333,
+       0.1875
+      ],
+      "landblock": "A9B5",
+      "indoor": false,
+      "cell": "A9B50021",
+      "kind": "fixed",
+      "quality": "seed",
+      "count": 8,
+      "lastSeen": "2026-11-30",
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 8,
+        "share": 1.0,
+        "lastSeen": "2026-11-30"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "density",
+    "grievver"
+   ],
+   "expected": {
+    "command": "density",
+    "regex": "grievver",
+    "radius": 100,
+    "areas": [
+     {
+      "nav": [
+       33.6957,
+       42.1958
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "count": 25,
+      "spots": 2,
+      "visits": 9,
+      "rate": 2.78,
+      "ids": [
+       "obs-mobspot-a9b4-1",
+       "obs-mobspot-a9b4-2"
+      ]
+     },
+     {
+      "nav": [
+       33.6667,
+       42.9333
+      ],
+      "landblock": "A9B5",
+      "indoor": false,
+      "count": 8,
+      "spots": 1,
+      "visits": 0,
+      "rate": null,
+      "ids": [
+       "obs-mobspot-a9b5-1"
+      ]
+     },
+     {
+      "nav": [
+       34.0917,
+       42.175
+      ],
+      "landblock": "AAB4",
+      "indoor": false,
+      "count": 3,
+      "spots": 1,
+      "visits": 1,
+      "rate": 3.0,
+      "ids": [
+       "obs-mobspot-aab4-1"
+      ]
+     },
+     {
+      "nav": [
+       -100.9452,
+       28.236
+      ],
+      "landblock": "01A3",
+      "indoor": true,
+      "count": 3,
+      "spots": 2,
+      "visits": 3,
+      "rate": 2.33,
+      "ids": [
+       "obs-mobspot-01a3-2",
+       "obs-mobspot-01a3-1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "density",
+    "grievver",
+    "--radius",
+    "30",
+    "--top",
+    "2"
+   ],
+   "expected": {
+    "command": "density",
+    "regex": "grievver",
+    "radius": 30.0,
+    "areas": [
+     {
+      "nav": [
+       33.6957,
+       42.1958
+      ],
+      "landblock": "A9B4",
+      "indoor": false,
+      "count": 25,
+      "spots": 2,
+      "visits": 9,
+      "rate": 2.78,
+      "ids": [
+       "obs-mobspot-a9b4-1",
+       "obs-mobspot-a9b4-2"
+      ]
+     },
+     {
+      "nav": [
+       33.6667,
+       42.9333
+      ],
+      "landblock": "A9B5",
+      "indoor": false,
+      "count": 8,
+      "spots": 1,
+      "visits": 0,
+      "rate": null,
+      "ids": [
+       "obs-mobspot-a9b5-1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "near",
+    "33.6717",
+    "42.1906",
+    "--radius",
+    "50"
+   ],
+   "expected": {
+    "command": "near",
+    "at": [
+     33.6717,
+     42.1906
+    ],
+    "radius": 50.0,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "distance": 0.0,
+      "indoor": false,
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "distance": 29.5,
+      "indoor": false,
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 5,
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5,
+        "share": 1.0,
+        "lastSeen": "2026-12-10"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "near",
+    "33.6717",
+    "42.1906",
+    "--radius",
+    "200",
+    "--outdoor",
+    "--min-count",
+    "5"
+   ],
+   "expected": {
+    "command": "near",
+    "at": [
+     33.6717,
+     42.1906
+    ],
+    "radius": 200.0,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "distance": 0.0,
+      "indoor": false,
+      "kind": "mixed",
+      "quality": "ok",
+      "count": 20,
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14,
+        "share": 0.7,
+        "lastSeen": "2026-12-14"
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6,
+        "share": 0.3,
+        "lastSeen": "2026-12-12"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "distance": 29.5,
+      "indoor": false,
+      "kind": "fixed",
+      "quality": "ok",
+      "count": 5,
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5,
+        "share": 1.0,
+        "lastSeen": "2026-12-10"
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b5-1",
+      "nav": [
+       33.6667,
+       42.9333,
+       0.1875
+      ],
+      "distance": 178.3,
+      "indoor": false,
+      "kind": "fixed",
+      "quality": "seed",
+      "count": 8,
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 8,
+        "share": 1.0,
+        "lastSeen": "2026-11-30"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "along",
+    "fixroute.nav"
+   ],
+   "expected": {
+    "command": "along",
+    "width": 40,
+    "routes": [
+     "fixroute"
+    ],
+    "segments": 4,
+    "names": [
+     {
+      "name": "Grievver",
+      "count": 22,
+      "spots": 3,
+      "segments": [
+       "fixroute#0",
+       "fixroute#2"
+      ]
+     },
+     {
+      "name": "Grievver Shredder",
+      "count": 6,
+      "spots": 1,
+      "segments": [
+       "fixroute#0"
+      ]
+     }
+    ],
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "distance": 2.6,
+      "segment": "fixroute#0",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 14
+       },
+       {
+        "name": "Grievver Shredder",
+        "count": 6
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-a9b4-2",
+      "distance": 6.0,
+      "segment": "fixroute#0",
+      "nav": [
+       33.7917,
+       42.2167,
+       0.1708
+      ],
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 5
+       }
+      ]
+     },
+     {
+      "id": "obs-mobspot-aab4-1",
+      "distance": 5.4,
+      "segment": "fixroute#2",
+      "nav": [
+       34.0917,
+       42.175,
+       0.175
+      ],
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 3
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "along",
+    "fixroute.nav",
+    "--width",
+    "15",
+    "--regex",
+    "shredder"
+   ],
+   "expected": {
+    "command": "along",
+    "width": 15.0,
+    "routes": [
+     "fixroute"
+    ],
+    "segments": 4,
+    "names": [
+     {
+      "name": "Grievver Shredder",
+      "count": 6,
+      "spots": 1,
+      "segments": [
+       "fixroute#0"
+      ]
+     }
+    ],
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b4-1",
+      "distance": 2.6,
+      "segment": "fixroute#0",
+      "nav": [
+       33.6717,
+       42.1906,
+       0.1754
+      ],
+      "names": [
+       {
+        "name": "Grievver Shredder",
+        "count": 6
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "along",
+    "fixdungeon.nav",
+    "--width",
+    "20"
+   ],
+   "expected": {
+    "command": "along",
+    "width": 20.0,
+    "routes": [
+     "fixdungeon"
+    ],
+    "segments": 1,
+    "names": [
+     {
+      "name": "Olthoi Larva",
+      "count": 7,
+      "spots": 1,
+      "segments": [
+       "fixdungeon#0"
+      ]
+     },
+     {
+      "name": "Grievver",
+      "count": 1,
+      "spots": 1,
+      "segments": [
+       "fixdungeon#0"
+      ]
+     }
+    ],
+    "spots": [
+     {
+      "id": "obs-mobspot-01a3-1",
+      "distance": 0.1,
+      "segment": "fixdungeon#0",
+      "nav": [
+       -100.9523,
+       28.2246,
+       -0.375
+      ],
+      "names": [
+       {
+        "name": "Olthoi Larva",
+        "count": 7
+       },
+       {
+        "name": "Grievver",
+        "count": 1
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "avoid",
+    "^Grievver",
+    "fixroute.nav",
+    "--width",
+    "30"
+   ],
+   "expected": {
+    "command": "avoid",
+    "regex": "^Grievver",
+    "width": 30.0,
+    "segments": [
+     {
+      "segment": "fixroute#0",
+      "from": [
+       33.625,
+       42.175
+      ],
+      "to": [
+       33.8333,
+       42.1958
+      ],
+      "spots": [
+       {
+        "id": "obs-mobspot-a9b4-1",
+        "distance": 2.6,
+        "count": 20,
+        "names": [
+         {
+          "name": "Grievver",
+          "count": 14
+         },
+         {
+          "name": "Grievver Shredder",
+          "count": 6
+         }
+        ]
+       },
+       {
+        "id": "obs-mobspot-a9b4-2",
+        "distance": 6.0,
+        "count": 5,
+        "names": [
+         {
+          "name": "Grievver",
+          "count": 5
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "segment": "fixroute#1",
+      "from": [
+       33.8333,
+       42.1958
+      ],
+      "to": [
+       34.0458,
+       42.1958
+      ],
+      "spots": [
+       {
+        "id": "obs-mobspot-a9b4-2",
+        "distance": 11.2,
+        "count": 5,
+        "names": [
+         {
+          "name": "Grievver",
+          "count": 5
+         }
+        ]
+       },
+       {
+        "id": "obs-mobspot-aab4-1",
+        "distance": 12.1,
+        "count": 3,
+        "names": [
+         {
+          "name": "Grievver",
+          "count": 3
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "segment": "fixroute#2",
+      "from": [
+       34.0458,
+       42.1958
+      ],
+      "to": [
+       34.0833,
+       42.1958
+      ],
+      "spots": [
+       {
+        "id": "obs-mobspot-aab4-1",
+        "distance": 5.4,
+        "count": 3,
+        "names": [
+         {
+          "name": "Grievver",
+          "count": 3
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "segment": "fixroute#3",
+      "from": [
+       34.0833,
+       42.1958
+      ],
+      "to": [
+       34.0833,
+       42.675
+      ],
+      "spots": [
+       {
+        "id": "obs-mobspot-aab4-1",
+        "distance": 5.4,
+        "count": 3,
+        "names": [
+         {
+          "name": "Grievver",
+          "count": 3
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "missed",
+    "grievver",
+    "fixroute.nav",
+    "--width",
+    "10",
+    "--max",
+    "300"
+   ],
+   "expected": {
+    "command": "missed",
+    "regex": "grievver",
+    "width": 10.0,
+    "max": 300.0,
+    "spots": [
+     {
+      "id": "obs-mobspot-a9b5-1",
+      "nav": [
+       33.6667,
+       42.9333,
+       0.1875
+      ],
+      "distance": 117.6,
+      "segment": "fixroute#3",
+      "count": 8,
+      "names": [
+       {
+        "name": "Grievver",
+        "count": 8
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "missed",
+    "shredder",
+    "fixdungeon.nav",
+    "--width",
+    "20"
+   ],
+   "expected": {
+    "command": "missed",
+    "regex": "shredder",
+    "width": 20.0,
+    "max": 300,
+    "spots": [
+     {
+      "id": "obs-mobspot-01a3-2",
+      "nav": [
+       -100.9417,
+       28.2417,
+       -0.3333
+      ],
+      "distance": 4.0,
+      "segment": "fixdungeon#0",
+      "count": 2,
+      "names": [
+       {
+        "name": "Grievver Shredder",
+        "count": 2
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "names"
+   ],
+   "expected": {
+    "command": "names",
+    "names": [
+     {
+      "name": "Grievver",
+      "spots": 5,
+      "sightings": 31,
+      "level": [
+       80,
+       82
+      ],
+      "species": [
+       "Grievver"
+      ]
+     },
+     {
+      "name": "Grievver Shredder",
+      "spots": 2,
+      "sightings": 8,
+      "level": [
+       95,
+       96
+      ],
+      "species": [
+       "Grievver"
+      ]
+     },
+     {
+      "name": "Olthoi Larva",
+      "spots": 1,
+      "sightings": 7,
+      "level": [
+       40,
+       45
+      ],
+      "species": [
+       "Olthoi Larvae"
+      ]
+     },
+     {
+      "name": "Rabbit Thief",
+      "spots": 1,
+      "sightings": 3,
+      "level": null,
+      "species": [
+       "Rabbit"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "names",
+    "--regex",
+    "shredder"
+   ],
+   "expected": {
+    "command": "names",
+    "names": [
+     {
+      "name": "Grievver Shredder",
+      "spots": 2,
+      "sightings": 8,
+      "level": [
+       95,
+       96
+      ],
+      "species": [
+       "Grievver"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "args": [
+    "stats"
+   ],
+   "expected": {
+    "command": "stats",
+    "spots": 8,
+    "names": 4,
+    "sightings": 51,
+    "generated": "2026-12-14T21:30:00Z",
+    "quality": {
+     "ok": 6,
+     "moving": 1,
+     "seed": 1
+    },
+    "indoor": 2
+   }
+  }
+ ]
+}

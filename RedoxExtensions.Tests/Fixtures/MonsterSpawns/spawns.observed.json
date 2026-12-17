@@ -1,0 +1,434 @@
+{
+  "schema": "redox-navoverlay/monster-spawns/1",
+  "source": "observer",
+  "generated": "2026-12-14T21:30:00Z",
+  "spots": [
+    {
+      "id": "obs-mobspot-01a3-1",
+      "at": {
+        "cell": "01A3027D",
+        "x": 47.45,
+        "y": -54.1,
+        "z": -90.0
+      },
+      "nav": [
+        -100.9523,
+        28.2246,
+        -0.375
+      ],
+      "indoor": true,
+      "spread": 1.2,
+      "kind": "mixed",
+      "quality": "ok",
+      "names": [
+        {
+          "name": "Olthoi Larva",
+          "wcid": [
+            333
+          ],
+          "count": 7,
+          "share": 0.88,
+          "lastSeen": "2026-12-11",
+          "species": "Olthoi Larvae",
+          "level": [
+            40,
+            45
+          ]
+        },
+        {
+          "name": "Grievver",
+          "wcid": [
+            12345
+          ],
+          "count": 1,
+          "share": 0.13,
+          "lastSeen": "2026-12-11",
+          "species": "Grievver",
+          "level": [
+            80,
+            80
+          ]
+        }
+      ],
+      "evidence": {
+        "sightings": 8,
+        "days": 3,
+        "visits": 3,
+        "rate": 2.67,
+        "first": "2026-12-01",
+        "last": "2026-12-11"
+      },
+      "hours": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "id": "obs-mobspot-01a3-2",
+      "at": {
+        "cell": "01A30281",
+        "x": 50.0,
+        "y": -50.0,
+        "z": -80.0
+      },
+      "nav": [
+        -100.9417,
+        28.2417,
+        -0.3333
+      ],
+      "indoor": true,
+      "spread": 1.2,
+      "kind": "fixed",
+      "quality": "ok",
+      "names": [
+        {
+          "name": "Grievver Shredder",
+          "wcid": [
+            12346
+          ],
+          "count": 2,
+          "share": 1.0,
+          "lastSeen": "2026-12-09",
+          "species": "Grievver",
+          "level": [
+            95,
+            96
+          ]
+        }
+      ],
+      "evidence": {
+        "sightings": 2,
+        "days": 2,
+        "visits": 1,
+        "rate": 2.0,
+        "first": "2026-12-01",
+        "last": "2026-12-09"
+      },
+      "hours": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "obs-mobspot-a9b4-1",
+      "at": {
+        "cell": "A9B40022",
+        "x": 101.2,
+        "y": 33.75,
+        "z": 42.1
+      },
+      "nav": [
+        33.6717,
+        42.1906,
+        0.1754
+      ],
+      "indoor": false,
+      "spread": 1.2,
+      "kind": "mixed",
+      "quality": "ok",
+      "names": [
+        {
+          "name": "Grievver",
+          "wcid": [
+            12345
+          ],
+          "count": 14,
+          "share": 0.7,
+          "lastSeen": "2026-12-14",
+          "species": "Grievver",
+          "level": [
+            80,
+            80
+          ]
+        },
+        {
+          "name": "Grievver Shredder",
+          "wcid": [
+            12346
+          ],
+          "count": 6,
+          "share": 0.3,
+          "lastSeen": "2026-12-12",
+          "species": "Grievver",
+          "level": [
+            95,
+            95
+          ]
+        }
+      ],
+      "evidence": {
+        "sightings": 20,
+        "days": 3,
+        "visits": 9,
+        "rate": 2.22,
+        "first": "2026-12-01",
+        "last": "2026-12-14"
+      },
+      "hours": [
+        0,
+        2,
+        6,
+        5,
+        3,
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "obs-mobspot-a9b4-2",
+      "at": {
+        "cell": "A9B4002B",
+        "x": 130.0,
+        "y": 40.0,
+        "z": 41.0
+      },
+      "nav": [
+        33.7917,
+        42.2167,
+        0.1708
+      ],
+      "indoor": false,
+      "spread": 1.2,
+      "kind": "fixed",
+      "quality": "ok",
+      "names": [
+        {
+          "name": "Grievver",
+          "wcid": [
+            12345
+          ],
+          "count": 5,
+          "share": 1.0,
+          "lastSeen": "2026-12-10",
+          "species": "Grievver",
+          "level": [
+            80,
+            82
+          ]
+        }
+      ],
+      "evidence": {
+        "sightings": 5,
+        "days": 3,
+        "visits": 9,
+        "rate": 0.56,
+        "first": "2026-12-01",
+        "last": "2026-12-10"
+      },
+      "hours": [
+        3,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "obs-mobspot-a9b4-3",
+      "at": {
+        "cell": "A9B40007",
+        "x": 20.0,
+        "y": 150.0,
+        "z": 60.0
+      },
+      "nav": [
+        33.3333,
+        42.675,
+        0.25
+      ],
+      "indoor": false,
+      "spread": 1.2,
+      "kind": "fixed",
+      "quality": "ok",
+      "names": [
+        {
+          "name": "Rabbit Thief",
+          "wcid": [
+            222
+          ],
+          "count": 3,
+          "share": 1.0,
+          "lastSeen": "2026-12-05",
+          "species": "Rabbit"
+        }
+      ],
+      "evidence": {
+        "sightings": 3,
+        "days": 3,
+        "visits": 2,
+        "rate": 1.5,
+        "first": "2026-12-01",
+        "last": "2026-12-05"
+      },
+      "hours": [
+        0,
+        0,
+        1,
+        2,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "obs-mobspot-a9b4-4",
+      "at": {
+        "cell": "A9B40035",
+        "x": 160.0,
+        "y": 100.0,
+        "z": 40.0
+      },
+      "nav": [
+        33.9167,
+        42.4667,
+        0.1667
+      ],
+      "indoor": false,
+      "spread": 1.2,
+      "kind": "unknown",
+      "quality": "moving",
+      "names": [
+        {
+          "name": "Grievver",
+          "wcid": [
+            12345
+          ],
+          "count": 2,
+          "share": 1.0,
+          "lastSeen": "2026-12-13"
+        }
+      ],
+      "evidence": {
+        "sightings": 2,
+        "days": 2,
+        "visits": 5,
+        "rate": 0.4,
+        "first": "2026-12-01",
+        "last": "2026-12-13"
+      },
+      "hours": [
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "obs-mobspot-a9b5-1",
+      "at": {
+        "cell": "A9B50021",
+        "x": 100.0,
+        "y": 20.0,
+        "z": 45.0
+      },
+      "nav": [
+        33.6667,
+        42.9333,
+        0.1875
+      ],
+      "indoor": false,
+      "spread": 1.2,
+      "kind": "fixed",
+      "quality": "seed",
+      "names": [
+        {
+          "name": "Grievver",
+          "wcid": [],
+          "count": 8,
+          "share": 1.0,
+          "lastSeen": "2026-11-30"
+        }
+      ],
+      "evidence": {
+        "sightings": 8,
+        "days": 3,
+        "visits": 0,
+        "first": "2026-12-01",
+        "last": "2026-11-30"
+      },
+      "hours": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "obs-mobspot-aab4-1",
+      "at": {
+        "cell": "AAB40002",
+        "x": 10.0,
+        "y": 30.0,
+        "z": 42.0
+      },
+      "nav": [
+        34.0917,
+        42.175,
+        0.175
+      ],
+      "indoor": false,
+      "spread": 1.2,
+      "kind": "fixed",
+      "quality": "ok",
+      "names": [
+        {
+          "name": "Grievver",
+          "wcid": [
+            12345
+          ],
+          "count": 3,
+          "share": 1.0,
+          "lastSeen": "2026-12-08",
+          "species": "Grievver",
+          "level": [
+            81,
+            81
+          ]
+        }
+      ],
+      "evidence": {
+        "sightings": 3,
+        "days": 3,
+        "visits": 1,
+        "rate": 3.0,
+        "first": "2026-12-01",
+        "last": "2026-12-08"
+      },
+      "hours": [
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

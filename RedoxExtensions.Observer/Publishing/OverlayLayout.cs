@@ -3,10 +3,13 @@ namespace RedoxExtensions.Observer.Publishing;
 /// <summary>Where the Observer's published and learned files live for one server.</summary>
 public sealed class OverlayLayout
 {
+    /// <summary>Monster spawn spots (MonsterRecorder.md §5).  Outside atlas/ and geometry/, so no nav loader reads it.</summary>
+    public const string MonsterFile = "monsters/spawns.observed.json";
+
     public static readonly string[] ObservedFiles =
     {
         "atlas/locations.observed.json", "atlas/portals.observed.json", "atlas/recalls.observed.json",
-        "atlas/teleports.observed.json", "geometry/avoid.observed.json",
+        "atlas/teleports.observed.json", "geometry/avoid.observed.json", MonsterFile,
     };
 
     public string MonoRoot { get; }

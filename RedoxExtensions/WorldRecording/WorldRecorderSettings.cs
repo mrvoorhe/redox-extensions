@@ -20,6 +20,13 @@ public sealed class WorldRecorderSettings
     public List<string> MiscNames { get; set; } = new List<string>(DefaultMiscNames);
     public string MonoRoot { get; set; }
 
+    /// <summary>Monster recording (<c>mob</c> records), on unless <c>"mobs": false</c>.  <see cref="Enabled"/> off stops
+    /// it too.  docs: the mono repo's docs/design/MonsterRecorder.md.</summary>
+    public bool Mobs { get; set; } = true;
+
+    /// <summary>Monsters first seen farther than this many metres from the player are not recorded; 0 = no limit.</summary>
+    public double MobsNear { get; set; }
+
     /// <summary>Set when the file existed but couldn't be read (the defaults are used).</summary>
     public string Warning { get; set; }
 
@@ -36,6 +43,10 @@ public sealed class WorldRecorderSettings
             var root = JObject.Parse(File.ReadAllText(path));
             if (root["enabled"] is JValue enabled && enabled.Type == JTokenType.Boolean)
                 settings.Enabled = (bool)enabled;
+            if (root["mobs"] is JValue mobs && mobs.Type == JTokenType.Boolean)
+                settings.Mobs = (bool)mobs;
+            if (root["mobsNear"] is JValue near && (near.Type == JTokenType.Float || near.Type == JTokenType.Integer))
+                settings.MobsNear = System.Math.Max(0.0, (double)near);
             if (root["classes"] is JArray classes)
                 settings.Classes = Strings(classes);
             if (root["miscNames"] is JArray misc)
@@ -61,7 +72,12 @@ public sealed class WorldRecorderSettings
     /// temporary file that replaces the old one.  A corrupt existing file is replaced by one holding just
     /// <c>enabled</c>.
     /// </summary>
-    public static void SetEnabled(string path, bool enabled)
+    public static void SetEnabled(string path, bool enabled) => SetKey(path, "enabled", enabled);
+
+    /// <summary>Rewrites only <c>mobs</c>, the same way as <see cref="SetEnabled"/>.</summary>
+    public static void SetMobs(string path, bool mobs) => SetKey(path, "mobs", mobs);
+
+    private static void SetKey(string path, string key, bool value)
     {
         JObject root;
         try
@@ -73,7 +89,7 @@ public sealed class WorldRecorderSettings
             root = new JObject();
         }
 
-        root["enabled"] = enabled;
+        root[key] = value;
 
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         var temp = path + ".tmp";
