@@ -687,6 +687,14 @@ public partial class Cli
             return ExitUsage;
         }
 
+        if (LooksLikeConvertedPath(text))
+        {
+            this._err.WriteLine($"Not sent: \"{text}\" starts with a file path.  A shell such as Git Bash turned the " +
+                                "command's leading / into a path.  Run rectl from cmd or PowerShell, or set " +
+                                "MSYS_NO_PATHCONV=1.");
+            return ExitUsage;
+        }
+
         using var client = Connect(instance, timeoutMs);
         var execResponse = client.Send("exec", new Dictionary<string, JsonNode> { ["text"] = text });
 
@@ -857,6 +865,13 @@ public partial class Cli
     }
 
     private static BridgeClient Connect(BridgeInstance instance, int timeoutMs) => new(instance.Port, instance.Token, timeoutMs + 5000);
+
+    /// <summary>
+    /// True for chat text that starts with a Windows path ("C:/Program Files/Git/vt start"): Git Bash converts an
+    /// argument's leading / into its install folder, and no in-game command starts with a drive letter.
+    /// </summary>
+    internal static bool LooksLikeConvertedPath(string text) =>
+        text.Length >= 3 && char.IsAsciiLetter(text[0]) && text[1] == ':' && (text[2] == '/' || text[2] == '\\');
 
     internal static bool IsOk(JsonObject response) => response["ok"]?.GetValue<bool>() == true;
 

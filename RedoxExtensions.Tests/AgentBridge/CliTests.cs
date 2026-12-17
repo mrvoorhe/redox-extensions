@@ -147,6 +147,26 @@ public class CliTests
     }
 
     [Test]
+    public void ExecRefusesACommandGitBashTurnedIntoAPath()
+    {
+        var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadWrite);
+
+        var (exit, _, error) = this.Run("exec", "C:/Program Files/Git/vt start");
+
+        Assert.That(exit, Is.EqualTo(Cli.ExitUsage));
+        Assert.That(error, Does.Contain("Git Bash"));
+        Assert.That(bridge.Host.Executed, Is.Empty);
+    }
+
+    [TestCase("C:/Program Files/Git/vt start", true)]
+    [TestCase(@"D:\vt start", true)]
+    [TestCase("/vt start", false)]
+    [TestCase("/say C:/x", false)]
+    [TestCase("hello", false)]
+    public void LooksLikeConvertedPath(string text, bool expected) =>
+        Assert.That(Cli.LooksLikeConvertedPath(text), Is.EqualTo(expected));
+
+    [Test]
     public void ExecFailsInReadOnlyMode()
     {
         var bridge = this.StartBridge(100, "Alpha", AgentMode.ReadOnly);
