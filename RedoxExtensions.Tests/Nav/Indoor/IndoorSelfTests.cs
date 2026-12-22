@@ -501,6 +501,18 @@ public class IndoorSelfTests
         Assert.That(r.EndDistance, Is.InRange(0.3, 1.2));
     }
 
+    /// <summary>The floor of a cell that shares the goal's space without being connected to it is not the way in: the walk
+    /// ends on the floor it can reach (Facility Hub 8A020220 in 8A0201BD).</summary>
+    [Test]
+    public void AFloorSharingTheGoalsSpaceIsNotTheLastStep()
+    {
+        var w = TwoRooms();
+        w.Cells[C] = new EnvCell { Id = C, Floors = { Quad(13, 3, 17, 7, 0.3f) } };
+        w.Derive();
+        var r = Plan(w, A, new Vector3(2, 5, 0), B, new Vector3(15, 5, 0.3f));
+        Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+    }
+
     /// <summary>A goal on a ledge behind a wall is not "reached" from the room on this side of it, however near.</summary>
     [Test]
     public void AGoalBehindAWallIsNotSnappedThroughIt()

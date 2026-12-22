@@ -453,6 +453,14 @@ public sealed partial class IndoorPathfinder : IIndoorPlanner, IDisposable
                 var ta = clock.ElapsedMilliseconds;
                 var (cost, prev) = grid.Search(entry, planner.Passable, exit, out var closest);
                 timings["astarMs"] = timings.GetValueOrDefault("astarMs") + clock.ElapsedMilliseconds - ta;
+                // The nearest node can belong to a cell that only shares the goal's space (Facility Hub 8A020220 in
+                // 8A0201BD): the search has then visited all it can reach, so take the last node from those.
+                if (cost[exit] == float.MaxValue && planner.Exit(goalEnd.Cell, goalEnd.P, target, cost) is var near and >= 0)
+                {
+                    exit = near;
+                    finishAt = goalEnd;
+                }
+
                 if (cost[exit] < float.MaxValue)
                 {
                     var tf = clock.ElapsedMilliseconds;
