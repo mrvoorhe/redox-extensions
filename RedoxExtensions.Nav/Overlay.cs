@@ -721,6 +721,7 @@ internal static class AtlasMerge
 {
     private static readonly string[] Confidence = { "observed", "manual", "nav", "wiki", "retail" };
     private static readonly string[] Low = { "wiki", "retail" };
+    private static readonly string[] PositionKeys = { "cell", "x", "y", "ns", "ew" };
 
     internal delegate bool PosOf(JsonObject rec, out double x, out double y);
 
@@ -1003,7 +1004,8 @@ internal static class AtlasMerge
                             r[k] = v?.DeepClone();
                     r["_layer"] = layer;
                     r["_op"] = id;
-                    if (kind.OnMap)
+                    // Only a new position puts a record on the map: a dungeon portal whose quest flag changes stays off it.
+                    if (kind.OnMap && op["set"] is JsonObject put && PositionKeys.Any(put.ContainsKey))
                         r["_onmap"] = true;
                     changed?.Invoke(op, r, before);
                 }

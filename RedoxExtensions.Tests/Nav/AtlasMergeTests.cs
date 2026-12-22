@@ -63,6 +63,24 @@ public class AtlasMergeTests
            {"spell": 103, "name": "Recall Three", "cell": "00000001", "place": "outdoor", "ns": -99.0, "ew": -99.0}]}
         """;
 
+    /// <summary>A flag changed on a dungeon portal must not put it on the outdoor map (at 0, 0).</summary>
+    [Test]
+    public void AnOverrideWithoutAPositionLeavesADungeonPortalOffTheMap()
+    {
+        Write("locations.json", """
+            {"locations": [{"name": "Glen", "type": "Portal", "wcid": 7, "cell": "8A0201EA", "place": "dungeon", "quest": true,
+                            "dest": {"cell": "A0A40017", "place": "outdoor", "ns": 29.87, "ew": 26.34}}]}
+            """);
+        Write("ilt/atlas/portals.json", Ops("portals",
+            "{\"op\":\"override\",\"id\":\"open\",\"match\":{\"type\":\"Portal\",\"name\":\"Glen\",\"wcid\":7},\"set\":{\"quest\":false}}"));
+
+        var atlas = Load("ilt");
+
+        Assert.That(atlas.Portals, Is.Empty);
+        var record = atlas.PortalRecords.Single();
+        Assert.That((record.Quest, record.OpId, record.DestCellId), Is.EqualTo((false, "open", "A0A40017")));
+    }
+
     private const string Town = """
         {"arrivals": [{"id": "A1", "cell": "00070133", "x": 60.0, "y": -70.0, "z": 0.0}],
          "entries": [{"guid": "70010001", "wcid": 1, "name": "Portal to Hub", "cell": "00010001", "x": 10, "y": 10, "z": 0, "arrival": "A1"}],
