@@ -219,6 +219,12 @@ internal sealed class TripRunner
 
     private long _watchSeq;
     private string? _portalRefusal;
+
+    /// <summary>The portal being walked into, and whether he was at it when the chat was last read: a refused portal
+    /// says so again as he walks out of it, and those lines are not the next portal's.</summary>
+    private WorldPoint? _entering;
+    private bool _wasAtPortal;
+    private const double AtPortalMeters = 5;
     private long _watchedAt;
     private string? _death;
     private bool _vtStarted;
@@ -416,9 +422,11 @@ internal sealed class TripRunner
                 this._death ??= "the chat said: " + line.Trim();
             else if (line.StartsWith("[VTank] Macro started", StringComparison.Ordinal))
                 this._vtStarted = true;
-            else if (PortalRefusal.IsMatch(line))
+            else if (this._wasAtPortal && PortalRefusal.IsMatch(line))
                 this._portalRefusal = line.Trim();
         }
+
+        this._wasAtPortal = this._entering is { } portal && this._last is { } last && portal.FlatDistanceTo(new WorldPoint(last.WorldX, last.WorldY)) <= AtPortalMeters;
     }
 
     /// <summary>The walker's cancel test: Ctrl+C, a death, or VT started under us.</summary>
@@ -612,6 +620,8 @@ internal sealed class TripRunner
             GoalZ = (indoor || !intoPortal) && at.HasZ ? at.Z : double.NaN,
         };
         this._portalRefusal = null;
+        this._wasAtPortal = false;
+        this._entering = intoPortal ? at : null;
         var result = this._walker(this._poses, options, () => this.Interrupted() || intoPortal && this._portalRefusal != null).Run(new[] { at });
         this._result.Warnings.AddRange(result.Warnings);
         this.ThrowIfInterrupted();

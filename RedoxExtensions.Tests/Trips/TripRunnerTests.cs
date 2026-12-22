@@ -310,6 +310,22 @@ public class TripRunnerTests
         Assert.That(result.Steps[0].Seconds, Is.LessThan(13));
     }
 
+    /// <summary>He walks out of a portal that refused him, and it says so again: that isn't the next portal's answer.</summary>
+    [Test]
+    public void ARefusalHeardAwayFromThePortalIsNotItsOwn()
+    {
+        var rig = this.NewRig();
+        rig.Links.Add(Portal("Open", Out(100, 20), Out(300, 300)));
+        rig.Game.Portals.Add(new FakeGame.Portal(100, 20, 1.5, 300, 300, "Open"));
+        rig.Game.At(3000, () => rig.Trip.Say("You must complete a quest to interact with that portal."));
+
+        var result = rig.Run();
+
+        Assert.That(result.Outcome, Is.EqualTo("arrived"), Why(result));
+        Assert.That(result.Banned, Is.Empty);
+        Assert.That(result.Steps[0].Outcome, Is.EqualTo("done"));
+    }
+
     [TestCase(2, "impossible")]
     [TestCase(0, "never began")]
     [TestCase(1, "no teleport came")]
