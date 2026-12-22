@@ -501,6 +501,17 @@ public class IndoorSelfTests
         Assert.That(r.EndDistance, Is.InRange(0.3, 1.2));
     }
 
+    /// <summary>A goal on a ledge behind a wall is not "reached" from the room on this side of it, however near.</summary>
+    [Test]
+    public void AGoalBehindAWallIsNotSnappedThroughIt()
+    {
+        var w = TwoRooms(false);
+        w.EnsureSolids(new[] { A });
+        var planner = new WalkPlanner(w, new NavGrid(w, new[] { A }));
+        Assert.That(planner.SnapGoal(new Vector3(9.9f, 5, 0)), Is.GreaterThanOrEqualTo(0), "on this side");
+        Assert.That(planner.SnapGoal(new Vector3(10.02f, 5, 0)), Is.EqualTo(-1), "beyond the wall");
+    }
+
     private static float SegmentDistance(Vector2 p, Vector2 a, Vector2 b)
     {
         var ab = b - a;

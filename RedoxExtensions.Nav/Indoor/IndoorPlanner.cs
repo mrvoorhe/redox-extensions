@@ -78,8 +78,9 @@ internal sealed class WalkPlanner
         return n;
     }
 
-    /// <summary>The passable node nearest to <paramref name="end"/> within <see cref="SnapReach"/> and 1.2 m of its height, or -1.</summary>
-    public int SnapGoal(Vector3 end) => _g.Nearest(0, end.X, end.Y, Passable, SnapReach, end.Z, 1.2f);
+    /// <summary>The passable node nearest to <paramref name="end"/> within <see cref="SnapReach"/> and 1.2 m of its height, or -1.
+    /// The floor runs on from it to the goal: never a node on the other side of a wall.</summary>
+    public int SnapGoal(Vector3 end) => _g.Nearest(0, end.X, end.Y, n => Passable(n) && _w.Trace(_g.Pos(n), end, _g.CellId[n], out _) != null, SnapReach, end.Z, 1.2f);
 
     /// <summary>How far from a goal off the grid its last node may be.</summary>
     public const float SnapReach = 1.2f;
