@@ -44,6 +44,11 @@ public partial class Cli
           inventory [name-regex] [--class <c1,c2>] [--container <id>] [--offset <n>] [--limit <n>]
                                        Inventory and equipped items, by name
           object <id>                  Every value Decal has for one object
+          travel [--out <file>]        The character's travel profile for the trip planner (redox-travel-profile/1):
+                                       level, PK status, Olthoi, vitae, which recall spells of the merged Atlas it
+                                       knows, and its portal gems (count, and usedUp where the item's appraisal
+                                       tells, else null).  Read-only.  Needs NavData (exit 3 without; takes
+                                       [--navdata <dir>] [--overlay <dir>] [--server <name>] [--no-learned]).
           move <name-regex> --to <main|pack<N>|container id>
                                        Move matching inventory items into your main pack or a side pack (pack0 is
                                        the first in the inventory window), one at a time, confirming each.  Needs rw.
@@ -299,6 +304,7 @@ public partial class Cli
                 "object" => this.Object(instance, parsed),
                 "net" => this.Net(instance, parsed),
                 "worldrec" => this.WorldRec(instance, parsed),
+                "travel" => this.Travel(instance, parsed),
                 "screenshot" => this.Screenshot(instance, parsed),
                 "move" => this.Move(instance, parsed),
                 "key" => this.Key(instance, parsed),
