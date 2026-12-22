@@ -294,6 +294,22 @@ public class TripRunnerTests
         Assert.That(result.Banned.Single().Name, Is.EqualTo("Locked"));
     }
 
+    [Test]
+    public void TheServersRefusalEndsThePortalStepAtOnce()
+    {
+        var rig = this.NewRig();
+        rig.Links.Add(Portal("Locked", Out(100, 20), Out(300, 300)));
+        rig.Game.Portals.Add(new FakeGame.Portal(100, 20, 1.5, 0, 0, "Locked", WalkIn: false, CanUse: false));
+        rig.Game.At(9000, () => rig.Trip.Say("You must complete a quest to interact with that portal."));
+
+        var result = rig.Run();
+
+        Assert.That(result.Outcome, Is.EqualTo("arrived"), Why(result));
+        Assert.That(result.Steps[0].Outcome, Is.EqualTo("noTeleport"));
+        Assert.That(result.Steps[0].Detail, Does.Contain("complete a quest"));
+        Assert.That(result.Steps[0].Seconds, Is.LessThan(13));
+    }
+
     [TestCase(2, "impossible")]
     [TestCase(0, "never began")]
     [TestCase(1, "no teleport came")]

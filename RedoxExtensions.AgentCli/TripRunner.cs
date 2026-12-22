@@ -195,6 +195,10 @@ internal sealed class TripRunner
     private static readonly Regex UbResult = new(@"^\[UB\] Result: \[number\] (\d+)");
     private static readonly Regex VtLine = new(@"^\[VTank\] Macro (started|stopped)");
 
+    /// <summary>The server's refusals: "You must complete a quest to interact with that portal.", "You are not powerful
+    /// enough to interact with that portal!", ...</summary>
+    private static readonly Regex PortalRefusal = new("^(You|Non-PKs|PKs|Only) .*interact with that portal", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>The death lines <c>charwatch.py</c> and <c>metachain.py</c> know, and the corpse lines.</summary>
     private static readonly Regex DeathLine = new(
         @"^(You have died|You died|You've been killed|You have been killed|Your corpse is located|You have retained all your items)"
@@ -214,6 +218,7 @@ internal sealed class TripRunner
     private readonly WatchedPoses _poses;
 
     private long _watchSeq;
+    private string? _portalRefusal;
     private long _watchedAt;
     private string? _death;
     private bool _vtStarted;
@@ -411,6 +416,8 @@ internal sealed class TripRunner
                 this._death ??= "the chat said: " + line.Trim();
             else if (line.StartsWith("[VTank] Macro started", StringComparison.Ordinal))
                 this._vtStarted = true;
+            else if (PortalRefusal.IsMatch(line))
+                this._portalRefusal = line.Trim();
         }
     }
 
@@ -604,9 +611,12 @@ internal sealed class TripRunner
             GoalCell = indoor ? p.Cell : null,
             GoalZ = (indoor || !intoPortal) && at.HasZ ? at.Z : double.NaN,
         };
-        var result = this._walker(this._poses, options, this.Interrupted).Run(new[] { at });
+        this._portalRefusal = null;
+        var result = this._walker(this._poses, options, () => this.Interrupted() || intoPortal && this._portalRefusal != null).Run(new[] { at });
         this._result.Warnings.AddRange(result.Warnings);
         this.ThrowIfInterrupted();
+        if (intoPortal && result.Outcome != "teleported" && this._portalRefusal != null)
+            throw new StepFailed("noTeleport", "the portal refused us: " + this._portalRefusal);
 
         if (result.BridgeExit != null || result.Outcome == "bridge" || result.Start == null)
         {

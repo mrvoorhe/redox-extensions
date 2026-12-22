@@ -96,9 +96,12 @@ chat, or a teleport nobody asked for that brought vitae); `cancelled` (Ctrl+C, o
 (each with `plan`, `step`, `kind`, `id`, `name`, `outcome`, `seconds`, `detail`), `banned` and `warnings`.  Progress
 goes to stderr, a line a step.
 
+A portal that refuses the character in chat ("You must complete a quest to interact with that portal.") ends that
+step at once as `noTeleport`, with the server's line in `detail`; the link is left out and the trip planned again.
+
 ## Limits
 
 * A dungeon walk does not keep away from other portals in that dungeon.
-* Where the indoor planner can't walk (Facility Hub's arrival platform is one), the links beyond are not used; after
+* Where the indoor planner can't walk, the links beyond are not used; after
   three failures from a landing the rest are not tried, and a warning says so.
 * Portals that spawn at one of several spots carry a note: they may not be there.

@@ -135,7 +135,7 @@ walks from the AC client dats instead.  It ports RynthNav.TownNet's floor grid (
   * Portals are kept off by 1.5 m plus the body, 1 m where that leaves no way.
   * The planner gets keep-outs:
     * the walk's blocked spots (1 m);
-    * live portals (1 m);
+    * live portals (1.5 m, 1 m where that leaves no way);
     * NPCs and monsters (0.6 m, at their own height: a dungeon has floors above each other).
   * With `--into-portal` and an indoor goal, the portal being entered is not a keep-out for the planner to avoid: it is
     named by its object id (`GoalPortalToEnter` plus a keep-out carrying the same id), so the plan's last corner is a
