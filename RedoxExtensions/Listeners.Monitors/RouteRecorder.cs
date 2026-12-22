@@ -150,7 +150,7 @@ public class RouteRecorder : IDisposable
 
     private static bool IsPortalGem(WorldObject worldObject)
     {
-        if (!worldObject.Name.EndsWith("Gem", StringComparison.OrdinalIgnoreCase))
+        if (!AgentBridge.TravelQuery.IsPortalGemName(worldObject.Name))
         {
             return false;
         }

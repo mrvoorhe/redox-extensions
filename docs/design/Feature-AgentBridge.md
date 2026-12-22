@@ -32,6 +32,7 @@ pixels or sniffing UDP from outside would be harder and less reliable.
   * `reload`: handled by the wrapper.
   * `state`: character, vitals, busy state, location, VT state, settings.
   * `world {filter}`: WorldFilter objects and inventory. Results are paged.
+  * `travel {spells, gems}`: the character's travel profile for the trip planner (see Travel profile). Read-only.
   * `events {since, kinds}`: drains the event ring buffer.
   * `wait {kind, regex, timeoutMs}`: blocks off the game thread until a matching event arrives. This turns
     "run a command and look" into an assertion.
@@ -274,6 +275,33 @@ Checked in game on Valdor: nearby doors, a player and a monster with distances a
 paged; equipped bow and arrows show `wielder`; `object` returns the key dump; a bad id or `--near far` gives an error and
 exit code 1.
 
+### Travel profile
+
+`rectl -c <Char> travel [--out <file>]` prints what the trip planner needs to know about a character.  Read-only, so
+`/re agent on` is enough.  It needs NavData (exit 3 without): the CLI sends the plugin the recall spell ids and gem item
+names of the merged Atlas.  A client whose plugin is too old to know `travel` gives exit 1 and says to update it.
+
+```json
+{"schema": "redox-travel-profile/1", "level": 275, "pkStatus": 2, "olthoi": false, "vitae": false,
+ "spells": [2931, 5175], "gems": [{"name": "Town Network Sending Gem", "count": 1, "usedUp": false}]}
+```
+
+* `travel` request: `spells` (spell ids to check) and `gems` (item names to look for, case ignored).  The logic is in
+  `RedoxExtensions/AgentBridge/TravelQuery.cs`.
+* `level`: `CharacterFilter.Level`.
+* `pkStatus`: PropertyInt 134 (`CharacterFilter.GetCharProperty(134)`), else the description flags of the character's
+  own object; 2 NPK, 4 PK, 32 free PK, 64 PK lite, 0 not known.
+* `olthoi`: from `CharacterFilter.Race` and PropertyInt 188 (heritage 12 or 13); null when neither is recognised.
+* `vitae`: `CharacterFilter.Vitae` strictly between 0 and 100.
+* `spells`: the requested ids for which `CharacterFilter.IsSpellKnown` is true.
+* `gems`: inventory items with a requested name, or a name ending in "Gem" (as the route recorder takes them), grouped
+  by name with stacks counted.  `usedUp` comes from the item's appraisal as the client's examine window reads it:
+  UnlimitedUse (PropertyBool 63) means false, else a uses remaining number (PropertyInt 92) means true.  null when the
+  item isn't identified (`travel` doesn't identify it; select or assess it in game), has neither, or the items of one
+  name disagree.
+
+Not yet checked in game.
+
 ### Keys and the camera
 
 `rectl key <name> [--hold <ms>]` presses one key in the client.  The plugin's `key` handler (`KeyInput`) posts
@@ -511,8 +539,8 @@ Batch the two wrapper items into one restart.
   capture), `AgentRequestProcessor` (routing; unknown commands go to plugin handlers), `AgentBridgeServer` (TCP),
   `AgentPolicy`, `EventJournal`, `GameThreadQueue`, `AgentDiscovery`, `MiniJson`, `AgentHandlerRegistry`,
   `AgentBridgeService` (static entry point), `ChatTextCapture` + `VTableSlotPatch` (the `AddChatText` hook).
-* Plugin (`RedoxExtensions/AgentBridge/`, `rectl dev` to change): `AgentHandlers` (`state`, `world`, `object`, `net`),
-  `WorldQuery`, `NetCapture`.  `NetCapture` is called from `Core/DecalEventsProxy.cs`.
+* Plugin (`RedoxExtensions/AgentBridge/`, `rectl dev` to change): `AgentHandlers` (`state`, `world`, `object`, `net`, `travel`),
+  `WorldQuery`, `TravelQuery`, `NetCapture`.  `NetCapture` is called from `Core/DecalEventsProxy.cs`.
 * CLI (`RedoxExtensions.AgentCli`, assembly `rectl`, no client change): `Cli`, `InstanceLocator`, `BridgeClient`,
   `ScreenCapture`.  `rectl.cmd` builds it when its sources change and runs the AnyCPU build from `bin\Release\net10.0`.
 

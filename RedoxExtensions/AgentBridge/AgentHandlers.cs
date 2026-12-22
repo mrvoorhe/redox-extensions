@@ -20,6 +20,9 @@ internal static class AgentHandlers
     private const string CharactersCmd = "characters";
     private const string KeyCmd = "key";
     private const string WorldRecCmd = "worldrec";
+    private const string TravelCmd = "travel";
+
+    private const int PlayerKillerStatusProperty = 134;
 
     public static void Register()
     {
@@ -31,6 +34,7 @@ internal static class AgentHandlers
         AgentBridgeService.Handlers.Register(CharactersCmd, Characters);
         AgentBridgeService.Handlers.Register(KeyCmd, Key);
         AgentBridgeService.Handlers.Register(WorldRecCmd, WorldRec);
+        AgentBridgeService.Handlers.Register(TravelCmd, Travel);
     }
 
     public static void Unregister()
@@ -43,6 +47,7 @@ internal static class AgentHandlers
         AgentBridgeService.Handlers.Unregister(CharactersCmd);
         AgentBridgeService.Handlers.Unregister(KeyCmd);
         AgentBridgeService.Handlers.Unregister(WorldRecCmd);
+        AgentBridgeService.Handlers.Unregister(TravelCmd);
         KeyInput.ReleaseAll();
     }
 
@@ -185,6 +190,51 @@ internal static class AgentHandlers
             items.Add(ToWorldItem(wo, landscape ? selfId : 0));
 
         return query.Apply(items);
+    }
+
+    /// <summary>
+    /// What the trip planner needs to know about the character: level, PK status, Olthoi, vitae, which of the
+    /// requested spells it knows and which portal gems it carries.  Reads only; see TravelQuery.
+    /// </summary>
+    private static object Travel(IDictionary<string, object> request)
+    {
+        var query = TravelQuery.Parse(request);
+        var plugin = REPlugin.Instance;
+        var character = plugin.CharacterFilter;
+        var self = plugin.WorldFilter[character.Id];
+
+        var inventory = new List<TravelItem>();
+        foreach (WorldObject wo in plugin.WorldFilter.GetInventory())
+        {
+            if (query.Wants(wo.Name))
+                inventory.Add(ToTravelItem(wo));
+        }
+
+        return query.Apply(
+            character.Level,
+            TravelQuery.PkStatus(character.GetCharProperty(PlayerKillerStatusProperty), self?.Behavior),
+            TravelQuery.Olthoi(character.Race, character.GetCharProperty((int)LongValueKey.Heritage)),
+            TravelQuery.Vitae(character.Vitae),
+            character.IsSpellKnown,
+            inventory);
+    }
+
+    private static TravelItem ToTravelItem(WorldObject wo)
+    {
+        var item = new TravelItem
+        {
+            Name = wo.Name,
+            StackCount = wo.Values(LongValueKey.StackCount, 0),
+            HasIdData = wo.HasIdData,
+        };
+
+        // Exists, not Values: a missing value and false (or 0) must stay apart.
+        if (wo.Exists(BoolValueKey.UnlimitedUses, out var unlimited))
+            item.UnlimitedUses = unlimited;
+        if (wo.Exists(LongValueKey.UsesRemaining, out var uses))
+            item.UsesRemaining = uses;
+
+        return item;
     }
 
     /// <summary>Everything Decal knows about one object: the summary fields plus every value key it has.</summary>
