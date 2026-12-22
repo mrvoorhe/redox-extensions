@@ -131,6 +131,8 @@ walks from the AC client dats instead.  It ports RynthNav.TownNet's floor grid (
   * The goal is located in the start's landblock (`--goal-cell <hex>` names it instead).
   * The mesh look-ahead is off indoors.
   * Corners are reached at 0.5 m, or once passed.
+  * A turn over 60 degrees (`IndoorStopTurnDegrees`, measured over 2 m each way) is stopped at, not run through.
+  * Portals are kept off by 1.5 m plus the body, 1 m where that leaves no way.
   * The planner gets keep-outs:
     * the walk's blocked spots (1 m);
     * live portals (1 m);

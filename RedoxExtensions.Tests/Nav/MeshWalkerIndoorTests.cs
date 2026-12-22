@@ -155,6 +155,27 @@ public class MeshWalkerIndoorTests
     }
 
     [Test]
+    public void ASharpIndoorTurnIsStoppedAt() =>
+        Assert.That(this.PastTheCorner(60), Is.LessThan(this.PastTheCorner(180) - 0.3), "run through, the turn is overshot");
+
+    /// <summary>How far past the U's first corner (x 97) the walk goes.</summary>
+    private double PastTheCorner(double stopDegrees)
+    {
+        using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 180, 192));
+        using var data = world.Open();
+        IndoorPlanners.Register(new UPlanner());
+        var game = InTheRoom();
+        var furthest = 0.0;
+        for (var t = 50; t < 20000; t += 50)
+            game.At(t, () => furthest = Math.Max(furthest, game.X));
+
+        var result = Walker(data, game, new MeshWalkOptions { IndoorStopTurnDegrees = stopDegrees }).Run(new[] { Goal });
+
+        Assert.That(result.Outcome, Is.Null);
+        return furthest - 97;
+    }
+
+    [Test]
     public void GoalCellSkipsTheLocate()
     {
         using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 180, 192));
@@ -186,7 +207,7 @@ public class MeshWalkerIndoorTests
 
         var keepOuts = planner.Plans[^1].Options.KeepOuts;
         Assert.That(keepOuts.Select(k => k.Reason), Is.EqualTo(new[] { "Side Portal" }));
-        Assert.That(keepOuts[0].Radius, Is.EqualTo(1.0));
+        Assert.That(keepOuts[0].Radius, Is.EqualTo(1.5));
         Assert.That(keepOuts[0].Center.X, Is.EqualTo(70).Within(1e-6));
     }
 

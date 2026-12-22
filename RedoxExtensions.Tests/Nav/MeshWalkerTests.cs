@@ -164,6 +164,9 @@ public class MeshWalkerTests
         Assert.That(walked.Outcome, Is.Null);
         Assert.That(walked.Legs.Single().Fallback, Is.EqualTo("indoor"));
 
+        var above = Walker(data, new FakeGame(52, 55, 90), new MeshWalkOptions { GoalZ = -12 }).Run(new[] { P(58, 55) });
+        Assert.That(above.Outcome, Is.EqualTo("wrongFloor"), "over the goal's floor is not at the goal");
+
         var refused = new FakeGame(52, 55, 90);
         var none = Walker(data, refused, new MeshWalkOptions { FallbackStraight = false }).Run(new[] { P(58, 55) });
         Assert.That(none.Outcome, Is.EqualTo("indoor"));

@@ -225,6 +225,7 @@ internal static class AgentHandlers
         {
             Name = wo.Name,
             StackCount = wo.Values(LongValueKey.StackCount, 0),
+            StackMax = wo.Values(LongValueKey.StackMax, 0),
             HasIdData = wo.HasIdData,
         };
 

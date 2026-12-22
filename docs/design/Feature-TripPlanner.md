@@ -38,7 +38,9 @@ the profile (unless `--profile`), and one point is enough: the start is where th
  "spells": [2931, 5175], "gems": [{"name": "Town Network Sending Gem", "count": 1, "usedUp": false}]}
 ```
 
-A gem whose `usedUp` is not `false` is costed 120 s dearer, so it is taken only when it saves real time.
+A gem whose `usedUp` is not `false` is costed 120 s dearer, so it is taken only when it saves real time.  The plugin
+says `false` for an identified item with unlimited uses, `true` for one that counts its uses or stacks (consumed one at a
+time), else null (not identified).
 
 ## Output (`redox-trip/1`)
 
@@ -85,7 +87,8 @@ doesn't say it stopped).  It never starts VT or turns combat on, and keeps runni
 **Landing.**  The landing's landblock (outdoors also within 60 m), two reads in a row, within 20 s.  A wrong landing,
 no teleport, a failed cast, a missing gem or a walk that fails on the way to a link leaves that link out for the rest
 of the trip and plans again from where the character is, at most 4 times.  A stuck final walk plans again once, and
-ends `stuck` unless the new plan has a teleport.
+ends `stuck` unless the new plan has a teleport.  A final walk that is taken to the same landblock twice ends `stuck`
+(it runs into a portal), and so does one whose goal stands in the portal that took it; the plan warns of such a goal.
 
 **Ends** (`redox-trip-run/1`, `outcome`): `arrived` (exit 0); `stuck`; `noWay`; `died` (health 0, a death line in
 chat, or a teleport nobody asked for that brought vitae); `cancelled` (Ctrl+C, or VT started on the way); `bridge`;

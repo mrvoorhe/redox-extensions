@@ -457,6 +457,7 @@ internal sealed class TripRunner
     private void Drive()
     {
         var finalWalkFailed = false;
+        var takenTo = new HashSet<uint>();
         string? failure = null;
         var failedOnFoot = false;
         while (true)
@@ -529,10 +530,20 @@ internal sealed class TripRunner
                         this._banned[link.Id] = e.Message;
                         this._result.Banned.Add((link.Id, link.Name, e.Message));
                     }
+                    else if (e.Outcome == "wrongLanding" && answer.GoalPortal is { } inside
+                             && this.LandedAt(this._last!, this._plans.Resolve(inside.Land)))
+                    {
+                        throw new TripEnded("stuck", $"the destination stands in the portal \"{inside.Name}\", which took us through; pick a point beside it");
+                    }
                     else if (e.Outcome == "stuck")
                     {
-                        // The same walk would be stuck again; a teleport on the way is no fault of the walk.
+                        // The same walk would be stuck again.
                         finalWalkFailed = true;
+                    }
+                    else if (e.Outcome == "wrongLanding" && !takenTo.Add(this._last!.Landcell >> 16))
+                    {
+                        // Taken once is an accident; to the same place again, the walk runs into a portal.
+                        throw new TripEnded("stuck", $"the walk to the goal was taken to the same place twice: {e.Message}");
                     }
 
                     if (this._result.Replans >= MaxReplans)
@@ -601,7 +612,7 @@ internal sealed class TripRunner
         {
             throw new TripEnded("bridge", result.Refusal?["error"]?.GetValue<string>() is { } refused
                 ? "the plugin refused a key: " + refused
-                : "the bridge stopped answering during the walk");
+                : "the client stopped answering during the walk (hung or crashed?)");
         }
 
         if (result.Cancelled)

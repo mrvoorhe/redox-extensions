@@ -73,6 +73,9 @@ public sealed class TripAnswer
     public string? Reason { get; init; }
 
     public int RealWalks { get; init; }
+
+    /// <summary>The portal the goal point stands in: whoever gets there is taken through it.</summary>
+    public TravelLink? GoalPortal { get; init; }
 }
 
 /// <summary>
@@ -458,14 +461,25 @@ public sealed class TripPlanner
         if (best != null && (excludedBudget.Spent || otherBudget.Spent))
             warnings.Add("planning budget spent: the other ways and the list of links not used may be incomplete");
 
+        var goalPortal = goal is TripGoal.Point { At: var spot } ? PortalAt(spot) : null;
+        if (goalPortal != null)
+            warnings.Add($"the goal stands in the portal \"{goalPortal.Name}\": getting there means being taken through it (portal:{goalPortal.Name} does that on purpose)");
+
         warnings.AddRange(_dead.Values);
         var blocked = BlockedEnd(q);
         return new TripAnswer
         {
             Best = route, Options = others, Excluded = excluded, Warnings = warnings.Distinct().ToList(), RealWalks = walksUsed,
+            GoalPortal = goalPortal,
             Reason = route != null ? null : NoWay(q, excluded) + (blocked != null ? "; " + blocked : ""),
         };
     }
+
+    private const double InPortalMeters = 1.5;
+
+    private TravelLink? PortalAt(TripPos spot) => spot.At is not { } at ? null : _links.FirstOrDefault(l =>
+        l.Kind == LinkKind.Portal && l.From is { At: { } from } source && source.Cell >> 16 == spot.Cell >> 16
+        && from.FlatDistanceTo(at) <= InPortalMeters && (!from.HasZ || !at.HasZ || Math.Abs(from.Z - at.Z) <= 3));
 
     /// <summary>The other ways: the last one found without each of its links in turn, cheapest first (as PortalRoute
     /// does), with walking all the way among them when it can be done.</summary>

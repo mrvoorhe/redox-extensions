@@ -110,6 +110,11 @@ internal sealed class WalkPlanner
         Check(walk, target);
         if (walk.Error != null)
         {
+            var repaired = new Walk { Points = Repair(raw, kept, target) };
+            Check(repaired, target);
+            if (repaired.Error == null)
+                return repaired;
+
             var plain = new Walk { Points = raw };
             Check(plain, target);
             if (plain.Error == null)
@@ -117,6 +122,43 @@ internal sealed class WalkPlanner
         }
 
         return walk;
+    }
+
+    /// <summary>The pulled walk with each segment that fails the check halved until its parts pass, so one bad segment
+    /// doesn't cost the whole walk its smoothing: a walk with a corner on every grid node is a zigzag to follow.</summary>
+    private List<Waypoint> Repair(List<Waypoint> raw, List<int> kept, PortalZone? target)
+    {
+        var points = new List<Waypoint> { Rounded(raw[0]) };
+
+        bool Passes(Waypoint to)
+        {
+            var one = new Walk { Points = new List<Waypoint> { points[^1], to } };
+            Check(one, target);
+            return one.Error == null;
+        }
+
+        void Emit(int i, int j)
+        {
+            var to = Rounded(raw[j]);
+            if (Passes(to))
+            {
+                points.Add(to);
+            }
+            else if (j == i + 1)
+            {
+                points.Add(raw[j]);
+            }
+            else
+            {
+                var middle = (i + j) / 2;
+                Emit(i, middle);
+                Emit(middle, j);
+            }
+        }
+
+        for (var k = 1; k < kept.Count; k++)
+            Emit(kept[k - 1], kept[k]);
+        return points;
     }
 
     /// <summary>A waypoint at centimetres, its height put back on its cell's floor.</summary>

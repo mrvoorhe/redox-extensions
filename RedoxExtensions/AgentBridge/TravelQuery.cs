@@ -16,6 +16,9 @@ internal sealed class TravelItem
 
     /// <summary>PropertyInt 92 (uses remaining), or null when the client has no value for it.</summary>
     public int? UsesRemaining { get; set; }
+
+    /// <summary>The most a stack of it holds; more than 1 = it is used up one at a time.  0 when not known.</summary>
+    public int StackMax { get; set; }
 }
 
 /// <summary>
@@ -117,16 +120,16 @@ internal sealed class TravelQuery
 
     /// <summary>
     /// Whether using the item consumes it, or uses up one of its charges.  Read the way the client's examine window
-    /// words it: UnlimitedUse means unlimited, else a uses remaining number counts down.  Null when the item isn't
-    /// identified or has neither.
+    /// words it: UnlimitedUse means unlimited, else a uses remaining number counts down.  A stackable item has
+    /// neither and is consumed one at a time (checked in game).  Null when the item isn't identified or has none of these.
     /// </summary>
     public static bool? UsedUp(TravelItem item)
     {
-        if (!item.HasIdData)
-            return null;
-        if (item.UnlimitedUses.HasValue)
+        if (item.HasIdData && item.UnlimitedUses.HasValue)
             return !item.UnlimitedUses.Value;
-        return item.UsesRemaining.HasValue ? true : null;
+        if (item.HasIdData && item.UsesRemaining.HasValue)
+            return true;
+        return item.StackMax > 1 ? true : null;
     }
 
     /// <summary>
@@ -142,7 +145,8 @@ internal sealed class TravelQuery
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
             .Select(group =>
             {
-                var verdicts = group.Select(UsedUp).Distinct().ToList();
+                // Items of one name are the same kind, so one identified item speaks for those that aren't.
+                var verdicts = group.Select(UsedUp).Where(v => v.HasValue).Distinct().ToList();
                 return (object)new Dictionary<string, object>
                 {
                     ["name"] = group.First().Name,

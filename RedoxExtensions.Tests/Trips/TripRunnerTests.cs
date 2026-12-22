@@ -467,6 +467,35 @@ public class TripRunnerTests
     }
 
     [Test]
+    public void AGoalThatStandsInAPortalEndsWhenItTakesUsThrough()
+    {
+        var rig = this.NewRig();
+        rig.Links.Add(Portal("Trapdoor", Out(350, 350), Out(30, 300)));
+        rig.Game.At(5000, () => rig.Game.Teleport(30, 300));
+
+        var result = rig.Run();
+
+        Assert.That(result.Outcome, Is.EqualTo("stuck"), Why(result));
+        Assert.That(result.Reason, Does.Contain("Trapdoor"));
+        Assert.That(result.Warnings, Has.Some.Contains("Trapdoor"));
+        Assert.That(result.Plans, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void AWalkTakenToTheSamePlaceTwiceIsStuck()
+    {
+        var rig = this.NewRig();
+        rig.Game.At(5000, () => rig.Game.Teleport(30, 300));
+        rig.Game.At(12000, () => rig.Game.Teleport(30, 300));
+
+        var result = rig.Run();
+
+        Assert.That(result.Outcome, Is.EqualTo("stuck"), Why(result));
+        Assert.That(result.Reason, Does.Contain("twice"));
+        Assert.That(result.Plans, Is.EqualTo(2));
+    }
+
+    [Test]
     public void AnAccidentalTeleportPlansAgainFromThere()
     {
         var rig = this.NewRig();

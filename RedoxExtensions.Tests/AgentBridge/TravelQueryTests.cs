@@ -84,6 +84,26 @@ public class TravelQueryTests
         Assert.That(Gems(result).Single()["usedUp"], Is.Null);
     }
 
+    [Test]
+    public void AnIdentifiedItemSpeaksForUnidentifiedOnesOfItsName()
+    {
+        var result = Apply(Parse("{}"), Gem("A Gem", unlimited: true), Gem("A Gem", identified: false));
+
+        Assert.That(Gems(result).Single()["usedUp"], Is.False);
+    }
+
+    [TestCase(true, null, 25, true)]
+    [TestCase(false, null, 25, true)]
+    [TestCase(true, true, 25, false)]
+    [TestCase(true, null, 1, null)]
+    public void AStackableItemIsUsedUp(bool identified, bool? unlimited, int stackMax, bool? expected)
+    {
+        var gem = Gem("A Gem", unlimited, identified: identified);
+        gem.StackMax = stackMax;
+
+        Assert.That(TravelQuery.UsedUp(gem), Is.EqualTo(expected));
+    }
+
     [TestCase(true, true, null, false)]
     [TestCase(true, true, 3, false)]
     [TestCase(true, false, null, true)]

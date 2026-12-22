@@ -148,7 +148,11 @@ internal sealed record MeshWalkOptions
     /// <summary>Indoors a blocked spot is this wide (corridors are narrow), and a live portal a keep-out this wide.</summary>
     public double IndoorBlockedRadius { get; init; } = 1.0;
 
-    public double IndoorPortalRadius { get; init; } = 1.0;
+    public double IndoorPortalRadius { get; init; } = 1.5;
+
+    /// <summary>The portal keep-out when the wide one leaves no way: 1 m kept the lane 1.7 m from a portal, and a
+    /// little drift walked into it (Facility Hub, Olthoi Warrior Nest).</summary>
+    public double IndoorPortalRadiusTight { get; init; } = 1.0;
 
     /// <summary>An NPC or monster indoors: about a body (the 1.2 m used outdoors closes a Halls corridor).</summary>
     public double IndoorCreatureRadius { get; init; } = 0.6;
@@ -156,6 +160,14 @@ internal sealed record MeshWalkOptions
     /// <summary>Indoors a corner counts as reached this near (or once passed): turning a meter early at a doorway
     /// clips the wall's corner (the first turn below the Halls drop, 2026-12-04).</summary>
     public double IndoorCornerReach { get; init; } = 0.5;
+
+    /// <summary>Indoors a turn over this many degrees is stopped at, not run through: at 11 m/s the poll and the key take
+    /// him 1-2 m past it, off a stair landing (Facility Hub 8A02015E: onto the next flight, wedged) or into a portal.</summary>
+    public double IndoorStopTurnDegrees { get; init; } = 60;
+
+    /// <summary>The turn at an indoor corner is measured between the ways this far before and after it, so that two
+    /// close corners count as the one turn they are.</summary>
+    public double IndoorTurnSpan { get; init; } = 2;
 }
 
 /// <summary>A spot a stuck event marked and plans round.  <c>Kind</c> is blocked, monster, npc or door.</summary>
@@ -504,7 +516,15 @@ internal sealed class MeshWalker
             AvoidBuildingFloors = this._options.AvoidBuildings,
         };
         var to = this.GoalCell(from, goal, lastLeg);
-        return NavRouter.FindPath(this._data, this._planner, from, to, options, this.IndoorOptionsFor(from, to, goal, lastLeg));
+        PathResult Plan(double portalRadius) => NavRouter.FindPath(this._data, this._planner, from, to, options,
+            this.IndoorOptionsFor(from, to, goal, lastLeg, portalRadius));
+
+        var plan = Plan(this._options.IndoorPortalRadius);
+        if (plan.Status == PathStatus.Ok || !from.IsIndoor && !to.IsIndoor || this._worldPortals.Count == 0
+            || this._options.IndoorPortalRadiusTight >= this._options.IndoorPortalRadius)
+            return plan;
+        var tight = Plan(this._options.IndoorPortalRadiusTight);
+        return tight.Status == PathStatus.Ok ? tight : plan;
     }
 
     /// <summary>
@@ -545,7 +565,7 @@ internal sealed class MeshWalker
     /// we're walking into) as indoor keep-outs, in the landblock of the indoor end; none with the start or the goal
     /// inside (a body's width counted), which would leave no way in or out.  In the Halls an NPC stands in the
     /// corridor 3.5 m before the Daily Portals: without it the walk ran into him (2026-12-04).</summary>
-    private IndoorOptions IndoorOptionsFor(CellPos from, CellPos to, WorldPoint goal, bool lastLeg)
+    private IndoorOptions IndoorOptionsFor(CellPos from, CellPos to, WorldPoint goal, bool lastLeg, double portalRadius)
     {
         var inEnd = from.IsIndoor ? from : to;
         if (!inEnd.IsIndoor)
@@ -585,13 +605,13 @@ internal sealed class MeshWalker
                 {
                     goalPortal = p.Id;
                     keep.Add(new KeepOut(new CellPos(inEnd.Landcell, p.At.X - bx, p.At.Y - by, p.At.HasZ ? p.At.Z : to.Z),
-                        this._options.IndoorPortalRadius, p.Name, p.Id));
+                        portalRadius, p.Name, p.Id));
                 }
 
                 continue;
             }
 
-            Add(p.At.X, p.At.Y, p.At.HasZ ? p.At.Z : from.Z, this._options.IndoorPortalRadius, p.Name);
+            Add(p.At.X, p.At.Y, p.At.HasZ ? p.At.Z : from.Z, portalRadius, p.Name);
         }
 
         return new IndoorOptions { KeepOuts = keep, RememberedDoors = this._rememberedDoors, GoalPortalToEnter = goalPortal };
@@ -1051,11 +1071,14 @@ internal sealed class MeshWalker
             var radius = isLastCorner ? lastRadius : special ? (corners[idx].Kind == CornerKind.Portal ? 2.0 : o.IndoorCornerReach)
                 : indoors ? o.IndoorCornerReach : o.CornerReach;
 
+            var stop = !straight && !isLastCorner && !special && indoors && this.IsIndoorStop(corners, idx);
+
             double? maxRunOff = null;
             if (!isLastCorner && !special && this.IsSharp(corners, idx, at))
                 maxRunOff = o.SharpRunOffDegrees;
 
-            var step = this._steerer.Step(this._pose, target, (isLastCorner && lastLeg) || special, radius, deadline, maxRunOff, isLastCorner || special);
+            var step = this._steerer.Step(this._pose, target, (isLastCorner && lastLeg) || special || stop, radius, deadline, maxRunOff,
+                isLastCorner || special || stop);
             switch (step.Kind)
             {
                 case SteerKind.Refused:
@@ -1089,7 +1112,8 @@ internal sealed class MeshWalker
                     }
 
                     distanceToGoal = at.FlatDistanceTo(goal);
-                    if (lastLeg && !straight && !double.IsNaN(o.GoalZ) && Math.Abs(this._pose.Z - corners[lastIdx].At.Z) > o.ZTolerance)
+                    // A straight walk has no floor of its own to compare with: the one asked for.
+                    if (lastLeg && !double.IsNaN(o.GoalZ) && Math.Abs(this._pose.Z - (straight ? o.GoalZ : corners[lastIdx].At.Z)) > o.ZTolerance)
                         return FollowEnd.WrongFloor;
                     if (lastLeg && o.IntoPortal)
                         return this.EnterPortal(leg, goal, false);
@@ -1528,6 +1552,35 @@ internal sealed class MeshWalker
         }
 
         return null;
+    }
+
+    /// <summary>The way turns more than <see cref="MeshWalkOptions.IndoorStopTurnDegrees"/> at corner <paramref name="idx"/>.</summary>
+    private bool IsIndoorStop(IReadOnlyList<PathCorner> corners, int idx)
+    {
+        if (idx < 1 || idx >= corners.Count - 1)
+            return false;
+        var b = corners[idx].At;
+        var a = Along(corners, idx, -1, this._options.IndoorTurnSpan);
+        var c = Along(corners, idx, 1, this._options.IndoorTurnSpan);
+        var turn = Cli.SignedAngle((Math.Atan2(c.X - b.X, c.Y - b.Y) - Math.Atan2(b.X - a.X, b.Y - a.Y)) * 180 / Math.PI);
+        return Math.Abs(turn) > this._options.IndoorStopTurnDegrees;
+    }
+
+    /// <summary>The point <paramref name="meters"/> along the path from corner <paramref name="idx"/>, onward (1) or back (-1).</summary>
+    private static WorldPoint Along(IReadOnlyList<PathCorner> corners, int idx, int way, double meters)
+    {
+        var at = corners[idx].At;
+        for (var i = idx + way; i >= 0 && i < corners.Count; i += way)
+        {
+            var next = corners[i].At;
+            var d = at.FlatDistanceTo(next);
+            if (d >= meters)
+                return new WorldPoint(at.X + (next.X - at.X) * meters / d, at.Y + (next.Y - at.Y) * meters / d);
+            meters -= d;
+            at = next;
+        }
+
+        return at;
     }
 
     /// <summary>The turn at corner <paramref name="idx"/> is over the sharp angle and we're within a few meters of it.</summary>

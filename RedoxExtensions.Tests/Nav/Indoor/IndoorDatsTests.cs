@@ -71,8 +71,10 @@ public class IndoorDatsTests
         var arrival = new CellPos(0x8A020212, 58.64, -89.92, 6.01);
         var r = pf.FindPath(arrival, new CellPos(cell, x, y, z), new IndoorOptions());
         Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+        Assert.That(r.Corners.Count, Is.LessThan(40), "string-pulled: one segment that fails the check used to leave a corner every 0.25 m");
         var back = pf.FindPath(new CellPos(cell, x, y, z), arrival, new IndoorOptions());
         Assert.That(back.Status, Is.EqualTo(PathStatus.Ok), back.Note);
+        Assert.That(back.Corners.Count, Is.LessThan(40));
     }
 
     [Test]

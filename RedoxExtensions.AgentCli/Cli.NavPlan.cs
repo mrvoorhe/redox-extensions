@@ -111,9 +111,11 @@ public partial class Cli
             warnings.Add("no profile: your level isn't known (level-limited portals are left out) and no recalls or gems are used");
         if (!planning.Dats)
             warnings.Add("no AC client dats (--ac <dir>): dungeon walk lengths are guesses");
-        foreach (var gem in profile.Gems.Where(g => g.Count > 0
-                     && !planning.Set.Links.Any(l => l.Kind == LinkKind.Gem && PlaceSearch.Key(l.Item!) == PlaceSearch.Key(g.Name))))
-            warnings.Add($"gem \"{gem.Name}\": the Atlas doesn't know where it lands, so it isn't used");
+        var unknown = profile.Gems.Where(g => g.Count > 0
+                && !planning.Set.Links.Any(l => l.Kind == LinkKind.Gem && PlaceSearch.Key(l.Item!) == PlaceSearch.Key(g.Name)))
+            .Select(g => g.Name).ToList();
+        if (unknown.Count > 0)
+            warnings.Add("gems not used, the Atlas has no landing for them: " + string.Join(", ", unknown));
         warnings.AddRange(answer.Warnings);
 
         if (format == "text")

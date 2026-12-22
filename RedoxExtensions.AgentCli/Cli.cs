@@ -813,7 +813,10 @@ public partial class Cli
 
     private int Dev(BridgeInstance instance, Arguments parsed, int timeoutMs)
     {
-        var repo = parsed.Get("repo") ?? FindRepoRoot(Directory.GetCurrentDirectory());
+        // Else the checkout this rectl was built in: it may be run from the repo that holds this one as a submodule.
+        var repo = parsed.Get("repo") is { } given
+            ? Path.GetFullPath(given)
+            : FindRepoRoot(Directory.GetCurrentDirectory()) ?? FindRepoRoot(AppContext.BaseDirectory);
         if (repo == null)
         {
             this._err.WriteLine("Couldn't find the repo root (RedoxExtensions.slnx).  Pass --repo <path>.");
