@@ -1,7 +1,7 @@
 # Feature: mesh-aware walking (phase 0: offline planning)
 
-`rectl nav ...` plans walks on RynthNav's prebaked Detour navmesh without a game or a bridge instance.  The walker
-(`rectl go to --mesh`) is not built yet; this page covers the library and the commands that exist now.
+`rectl nav ...` plans walks on RynthNav's prebaked Detour navmesh without a game or a bridge instance, and
+`rectl go to --mesh` walks them.
 
 ## Pieces
 
@@ -57,6 +57,11 @@ them; `z` is VT units (meters / 240).  Four numbers mean no z, six mean both; fi
 (`ew`, `ns`, `navZ`, `landcell`, `x`, `y`, `z`, `leg` = `Mesh`/`Gap`, `kind`, `note`).  Exit 0 for `Ok`, 1 for
 anything else, 3 when there is no NavData.  `--format walkto` prints the corners as `ew ns ew ns ...` for
 `rectl go to`.
+
+Climbs (stairs, ramps, their landings) planned indoors keep their corners `--climb-clear` metres (default 1, 0 = off)
+from walls and drop edges where the strip allows; `climbClearance` is what the walk keeps.  A point on a ramp, steps or a
+deck standing in outdoor cells is reached over that structure's own floors (`--no-structures` turns it off).
+`--indoor-climbs` also plans a building's stairs with the indoor engine where the mesh has a path.
 
 How a path is made:
 
@@ -132,6 +137,8 @@ walks from the AC client dats instead.  It ports RynthNav.TownNet's floor grid (
   * The mesh look-ahead is off indoors.
   * Corners are reached at 0.5 m, or once passed.
   * A turn over 60 degrees (`IndoorStopTurnDegrees`, measured over 2 m each way) is stopped at, not run through.
+  * A corner to stop at is reached within 1 m, a door's within 2 m after 3 s: the shortest forward tap moves a fast
+    character 1.7 m.  15 taps without moving count as stuck.
   * Portals are kept off by 1.5 m plus the body, 1 m where that leaves no way.
   * The planner gets keep-outs:
     * the walk's blocked spots (1 m);

@@ -134,6 +134,17 @@ public partial class Cli
         {
             try
             {
+                // Of several places of that name, or ways into its dungeon, the one nearest the character.
+                if (parsed.Positionals.Any(IsPlace) && !parsed.Has("near"))
+                {
+                    using var client = Connect(instance, DefaultWaitTimeoutMs);
+                    if (this.TryReadPose(client, out var here, out _) && (here.Landcell & 0xFFFF) < 0x100)
+                    {
+                        var nav = new WorldPoint(here.WorldX, here.WorldY).ToNav();
+                        parsed.Set("near", string.Create(CultureInfo.InvariantCulture, $"{nav.Ew:F5},{nav.Ns:F5}"));
+                    }
+                }
+
                 this.ExpandGoToPlace(parsed);
             }
             catch (Exception e) when (e is PlaceSearchException or NavDataException)

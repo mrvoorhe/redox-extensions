@@ -846,7 +846,7 @@ internal sealed class MeshWalker
                     {
                         // Never walk toward another landmass: it would be water.
                         outcome = "noLand";
-                        leg.Hint = "the goal is on another landmass; the trip planner (Plan-TripPlanner) is not built yet";
+                        leg.Hint = "the goal is on another landmass: rectl go trip goes there";
                         state = WalkState.Done;
                     }
                     else if (this.StrictRefusal(plan))
@@ -862,7 +862,7 @@ internal sealed class MeshWalker
                         if (!indoor && this._data.SameLand(AtPose(this._pose), goal) == false)
                         {
                             outcome = "noLand";
-                            leg.Hint = "the goal is on another landmass; the trip planner (Plan-TripPlanner) is not built yet";
+                            leg.Hint = "the goal is on another landmass: rectl go trip goes there";
                             state = WalkState.Done;
                         }
                         else if (!this._options.FallbackStraight)
