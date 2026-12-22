@@ -210,7 +210,7 @@ public partial class Cli
           nav info <ew> <ns> | <landblock hex>
                                        Tile kind, floors, wall distance and nearest portals at a point
           nav path --from-cell <landcell> <x> <y> <z> --to-cell <landcell> <x> <y> <z> (or nav points for either end)
-                   [--hint <landblock>] [--extra <m>] [--climb-clear <m>] [--allow-drops] [--densify] [--indoor-only] [--keepout <ew>,<ns>,<navz>,<r>]...
+                   [--hint <landblock>] [--extra <m>] [--climb-clear <m>] [--allow-drops] [--densify] [--indoor-only] [--indoor-climbs] [--no-structures] [--keepout <ew>,<ns>,<navz>,<r>]...
                    [--ac <dats dir>] [--format json|spec|walkto]
                                        Indoor and dungeon paths from the AC client dats (nav ends in a dungeon are
                                        located on its floors).  spec prints vtnav.py spec lines.
@@ -1044,6 +1044,8 @@ public partial class Cli
             ["--stabs"] = "stabs",
             ["--allow-drops"] = "allow-drops",
             ["--indoor-only"] = "indoor-only",
+            ["--indoor-climbs"] = "indoor-climbs",
+            ["--no-structures"] = "no-structures",
             ["--densify"] = "densify",
             ["--rebuild"] = "rebuild",
             ["--fresh"] = "fresh",

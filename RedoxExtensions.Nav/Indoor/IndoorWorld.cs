@@ -193,19 +193,7 @@ internal sealed class IndoorWorld
     {
         var models = new ModelReader(dats.Portal);
         var w = new IndoorWorld(models) { Landblock = landblock };
-        var human = models.Get(HumanSetup);
-        var body = human.Spheres.Select(sp => sp.Radius).Concat(human.Cylinders.Select(c => c.Radius)).DefaultIfEmpty(0).Max();
-        if (body > 0.1f)
-            w.AgentRadius = body;
-        else
-            w.Notes.Add($"setup {HumanSetup:X8} has no collision spheres; walker radius {DefaultRadius} m assumed");
-
-        if (SetupStepHeights(dats.Portal.GetFileData(HumanSetup)) is { Up: > 0.1f and < 2f, Down: > 0.1f and < 5f } step)
-        {
-            w.StepUpLimit = step.Up;
-            w.StepDownLimit = step.Down;
-        }
-
+        w.ConfigureBody(dats, models);
         foreach (var c in CellDat.LoadLandblock(dats.Cell, dats.Portal, landblock))
             w.Cells[c.Id] = c;
         w.AddObjectFloors();
@@ -214,6 +202,23 @@ internal sealed class IndoorWorld
             w.Notes.Add($"{broken} cells with no physics geometry");
         w.Derive();
         return w;
+    }
+
+    /// <summary>The walker's radius and step heights, from the human Setup.</summary>
+    internal void ConfigureBody(DatSource dats, ModelReader models)
+    {
+        var human = models.Get(HumanSetup);
+        var body = human.Spheres.Select(sp => sp.Radius).Concat(human.Cylinders.Select(c => c.Radius)).DefaultIfEmpty(0).Max();
+        if (body > 0.1f)
+            AgentRadius = body;
+        else
+            Notes.Add($"setup {HumanSetup:X8} has no collision spheres; walker radius {DefaultRadius} m assumed");
+
+        if (SetupStepHeights(dats.Portal.GetFileData(HumanSetup)) is { Up: > 0.1f and < 2f, Down: > 0.1f and < 5f } step)
+        {
+            StepUpLimit = step.Up;
+            StepDownLimit = step.Down;
+        }
     }
 
     /// <summary>Static objects people walk on (ramps, stairs, platforms): their upward-facing physics polygons become
@@ -277,7 +282,7 @@ internal sealed class IndoorWorld
         return false;
     }
 
-    private static bool IsObjectFloor(Vector3[] p) => p.Length >= 3 && CellDat.Normal(p).Z >= CellDat.FloorZ && Geo.AreaXY(p) >= 0.25f;
+    internal static bool IsObjectFloor(Vector3[] p) => p.Length >= 3 && CellDat.Normal(p).Z >= CellDat.FloorZ && Geo.AreaXY(p) >= 0.25f;
 
     private readonly Dictionary<(uint, uint), Vector3[][]> _passages = new();
     private readonly Dictionary<(uint, uint), (float MinX, float MinY, float MaxX, float MaxY)> _passageBoxes = new();

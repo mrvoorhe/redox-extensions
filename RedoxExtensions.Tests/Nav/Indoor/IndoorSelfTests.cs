@@ -491,6 +491,16 @@ public class IndoorSelfTests
         Assert.That(double.IsNaN(on.ClimbClearance), Is.True);
     }
 
+    /// <summary>A goal on the very edge of the floor (a stand point at a stair's top) has no node a clear step reaches: the
+    /// walk ends at the nearest node and says how far from the goal.</summary>
+    [Test]
+    public void AGoalOnTheEdgeOfTheFloorEndsAtTheNearestNode()
+    {
+        var r = Plan(LRamp(), A, new Vector3(1.5f, 2, 0.4f), A, new Vector3(14, 15.97f, 5.95f));
+        Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+        Assert.That(r.EndDistance, Is.InRange(0.3, 1.2));
+    }
+
     private static float SegmentDistance(Vector2 p, Vector2 a, Vector2 b)
     {
         var ab = b - a;

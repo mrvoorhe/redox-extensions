@@ -27,6 +27,9 @@ internal sealed class WalkPlanner
 {
     public const float DefaultExtra = 0.5f;
 
+    /// <summary>How far from a start in a doorway cell the first node may be, in the next cell.</summary>
+    public const float DoorStep = 1.5f;
+
     /// <summary>The grid's floor-edge distances are good to about one grid square; walls and objects are checked
     /// exactly, so this slack only matters at drops with no wall.</summary>
     public readonly float EdgeSlack;
@@ -69,8 +72,17 @@ internal sealed class WalkPlanner
         var n = _g.Nearest(cell, at.X, at.Y, i => Passable(i) && SegmentOk(at, cell, _g.Pos(i), target, SmoothClear, out _), within, at.Z, 1.0f);
         if (n < 0)
             n = _g.Nearest(cell, at.X, at.Y, i => Passable(i) && SegmentOk(at, cell, _g.Pos(i), target, MustClear, out _), within, at.Z, 1.0f);
+        // A start in a doorway's own thin cell has no roomy floor of its own: the cell beside it, a step away.
+        if (n < 0 && cell != 0)
+            n = _g.Nearest(0, at.X, at.Y, i => Passable(i) && SegmentOk(at, cell, _g.Pos(i), target, MustClear, out _), DoorStep, at.Z, 1.0f);
         return n;
     }
+
+    /// <summary>The passable node nearest to <paramref name="end"/> within <see cref="SnapReach"/> and 1.2 m of its height, or -1.</summary>
+    public int SnapGoal(Vector3 end) => _g.Nearest(0, end.X, end.Y, Passable, SnapReach, end.Z, 1.2f);
+
+    /// <summary>How far from a goal off the grid its last node may be.</summary>
+    public const float SnapReach = 1.2f;
 
     /// <summary>The last grid node: passable, near <paramref name="end"/> and with a clear straight step into it.  A
     /// roomy approach first, then a tight one.  With <paramref name="cost"/> (a Dijkstra from the start) the cheapest
@@ -283,6 +295,7 @@ internal sealed class WalkPlanner
             points.Add(w);
         }
 
+        CenterCorners(points, target);
         // A corner right beside an end is dropped only if the walk keeps its clearance without it.
         var inner = new List<Waypoint>(points);
         MergeClose(inner, target, false);
@@ -300,6 +313,61 @@ internal sealed class WalkPlanner
         return walk;
     }
 
+    /// <summary>Can the walker go from a to b in a straight line and arrive in b's cell, keeping what a climb keeps?  The
+    /// ends are where the caller put them, however near a wall: a segment into one needs only the body's clearance.</summary>
+    private bool Joined(Waypoint a, Waypoint b, bool toEnd, PortalZone? target)
+    {
+        var need = toEnd ? MustClear
+            : MathF.Max(SmoothClear, MathF.Min(ClimbClear, MathF.Min(_g.ClearAt(a.P, a.Cell, out _), _g.ClearAt(b.P, b.Cell, out _))));
+        if (!SegmentOk(a.P, a.Cell, b.P, target, need, out _))
+            return false;
+        var trace = _w.Trace(a.P, b.P, a.Cell, out _);
+        return trace != null && trace[^1] == b.Cell;
+    }
+
+    /// <summary>How much longer than before the walk past a centred corner may be.</summary>
+    public const float CenterDetour = 1.5f;
+
+    private static float Detour(Waypoint a, Waypoint b, Waypoint c) => Flat(a.P, b.P) + Flat(b.P, c.P);
+
+    /// <summary>How far round a corner of a climb its middle is looked for.</summary>
+    public const float CenterReach = 3f;
+
+    /// <summary>Corners of a climb move to the middle of the roomiest floor round them: the nodes with the most clearance
+    /// within <see cref="CenterReach"/> (the grid measures up to <see cref="NavGrid.ClearMax"/>), the one nearest their
+    /// centre, when the segments to the corners beside it stay clear.  A strip wider than that keeps its corner a metre
+    /// and a half off the edges, not on the line a shortcut would give.</summary>
+    private void CenterCorners(List<Waypoint> pts, PortalZone? target)
+    {
+        for (var i = 1; i < pts.Count - 1; i++)
+        {
+            var p = pts[i];
+            if (!_g.ClimbAt(p.P) || (i == 1 || i == pts.Count - 2))
+                continue;
+            var near = _g.Around(p.P.X, p.P.Y, CenterReach)
+                .Where(n => MathF.Abs(_g.Z[n] - p.P.Z) <= 0.6f && Vector2.Distance(new Vector2(_g.X[n], _g.Y[n]), new Vector2(p.P.X, p.P.Y)) <= CenterReach)
+                .ToList();
+            if (near.Count == 0)
+                continue;
+            var roomiest = near.Max(n => _g.Clear[n]);
+            if (roomiest <= _g.ClearAt(p.P, p.Cell, out _) + 0.05f)
+                continue;
+            var top = near.Where(n => _g.Clear[n] >= roomiest - 0.01f).ToList();
+            float cx = top.Average(n => _g.X[n]), cy = top.Average(n => _g.Y[n]);
+            foreach (var n in top.OrderBy(n => (_g.X[n] - cx) * (_g.X[n] - cx) + (_g.Y[n] - cy) * (_g.Y[n] - cy)).Take(8))
+            {
+                var at = Rounded(new Waypoint(_g.CellId[n], _g.Pos(n)));
+                if (Detour(pts[i - 1], at, pts[i + 1]) > Detour(pts[i - 1], p, pts[i + 1]) + CenterDetour)
+                    continue;
+                if (Joined(pts[i - 1], at, i == 1, target) && Joined(at, pts[i + 1], i == pts.Count - 2, target))
+                {
+                    pts[i] = at;
+                    break;
+                }
+            }
+        }
+    }
+
     /// <summary>Is p on a floor of <paramref name="cell"/> at its own height (cells can share a floor at a stair top)?</summary>
     private bool SameFloor(uint cell, Vector3 p) =>
         _w.Cells.TryGetValue(cell, out var c) && _w.FloorZ(c, p.X, p.Y, p.Z, 0.02f) is { } z && MathF.Abs(z - p.Z) <= 0.03f;
@@ -311,16 +379,7 @@ internal sealed class WalkPlanner
     private void MergeClose(List<Waypoint> pts, PortalZone? target, bool atEnds)
     {
         float Gap(Waypoint a, Waypoint b) => Vector2.Distance(new Vector2(a.P.X, a.P.Y), new Vector2(b.P.X, b.P.Y));
-        // The ends are where the caller put them, however near a wall: a segment into one needs only the body's clearance.
-        bool Joins(Waypoint a, Waypoint b, bool toEnd)
-        {
-            var need = toEnd ? MustClear
-                : MathF.Max(SmoothClear, MathF.Min(ClimbClear, MathF.Min(_g.ClearAt(a.P, a.Cell, out _), _g.ClearAt(b.P, b.Cell, out _))));
-            if (!SegmentOk(a.P, a.Cell, b.P, target, need, out _))
-                return false;
-            var trace = _w.Trace(a.P, b.P, a.Cell, out _);
-            return trace != null && trace[^1] == b.Cell;
-        }
+        bool Joins(Waypoint a, Waypoint b, bool toEnd) => Joined(a, b, toEnd, target);
 
         for (var q = 1; q < pts.Count; q++)
         {

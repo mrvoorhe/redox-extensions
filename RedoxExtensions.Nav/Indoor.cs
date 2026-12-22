@@ -1,3 +1,5 @@
+using RedoxExtensions.Nav.Indoor;
+
 namespace RedoxExtensions.Nav;
 
 public interface IIndoorPlanner
@@ -19,6 +21,11 @@ public interface IIndoorPlanner
     /// dungeon): its most open floor spot that can be walked onto from the cells around it (not the raised floor behind a
     /// bar), the one nearest the middle of those on a tie.  Null when the cell has no floor or no data.</summary>
     CellPos? StandIn(uint landcell);
+
+    /// <summary>The ramp, steps or deck standing in outdoor cells that <paramref name="p"/> (an outdoor point with a
+    /// height) is on, at least <c>RaisedMinRise</c> above the lowest floor of the objects round it; null when it is on
+    /// the ground, or there are no dats.  The outdoor mesh can't be trusted on these.</summary>
+    RaisedStructure? RaisedStructureAt(CellPos p) => null;
 
     /// <summary>The building doorways to outdoors in a landblock: a point just inside and one just outside each.</summary>
     IReadOnlyList<(CellPos Inside, WorldPoint Outside)> OutdoorExits(ushort landblock);
@@ -42,6 +49,15 @@ public sealed class IndoorOptions
 {
     public double ExtraClear { get; init; } = 0.5;
     public bool AllowDrops { get; init; }
+
+    /// <summary>Walk to and from a point on a raised outdoor structure (see <see cref="IIndoorPlanner.RaisedStructureAt"/>)
+    /// over its own floors: the mesh to its foot, the indoor engine up it.  Off, the mesh plans all of it.</summary>
+    public bool RaisedStructures { get; init; } = true;
+
+    /// <summary>When the mesh walk to or from a building cell climbs (<see cref="NavRouter.ClimbsAtLeast"/> metres in all),
+    /// plan the walk with the indoor engine (through the building's doorway) and take it when it is found: the mesh has the
+    /// stairs' floors but walks their inside corners.  Off by default: it changes walks that plan today.</summary>
+    public bool IndoorClimbs { get; init; }
 
     /// <summary>Where a walk climbs (stairs, ramps, and the landings and turns beside them), the clearance in metres from
     /// walls and drop edges its corners aim for where the strip allows, else the middle of what there is.  0 walks
@@ -91,7 +107,16 @@ public static class NavRouter
             return planner.FindPath(from, to, indoor ?? new IndoorOptions());
         }
 
-        var result = mesh.FindPath(from.ToWorld(), to.ToWorld(), options);
+        var result = OutdoorLeg(mesh, planner, from.ToWorld(), to.ToWorld(), !from.IsIndoor, !to.IsIndoor, options, indoor ?? new IndoorOptions());
+        if (result.Status is PathStatus.Ok && planner != null && indoor is { IndoorClimbs: true } && (from.IsIndoor || to.IsIndoor)
+            && Climb(result) >= ClimbsAtLeast)
+        {
+            var inside = from.IsIndoor && to.IsIndoor ? (planner.CanPlan(from, to) ? planner.FindPath(from, to, indoor) : null)
+                : from.IsIndoor != to.IsIndoor ? Stitch(mesh, planner, from, to, options, indoor) : null;
+            if (inside?.Status == PathStatus.Ok)
+                return inside;
+        }
+
         if (result.Status is PathStatus.Ok || planner == null)
             return result;
 
@@ -128,7 +153,9 @@ public static class NavRouter
             var indoorLeg = a ?? b!;
             if (indoorLeg.Status != PathStatus.Ok)
                 continue;
-            var outdoorLeg = from.IsIndoor ? mesh.FindPath(outside, to.ToWorld(), options) : mesh.FindPath(from.ToWorld(), outside, options);
+            var outdoorLeg = from.IsIndoor
+                ? OutdoorLeg(mesh, planner, outside, to.ToWorld(), true, true, options, indoor)
+                : OutdoorLeg(mesh, planner, from.ToWorld(), outside, true, true, options, indoor);
             if (outdoorLeg.Status != PathStatus.Ok)
                 continue;
             var joined = Join(from.IsIndoor ? indoorLeg : outdoorLeg, from.IsIndoor ? outdoorLeg : indoorLeg, outside, from.IsIndoor);
@@ -137,6 +164,92 @@ public static class NavRouter
         }
 
         return best;
+    }
+
+    /// <summary>The climb (sum of the rises) of a walk at which <see cref="IndoorOptions.IndoorClimbs"/> plans it again.</summary>
+    public const double ClimbsAtLeast = 0.8;
+
+    private static double Climb(PathResult r)
+    {
+        double up = 0;
+        for (var i = 1; i < r.Corners.Count; i++)
+            up += Math.Max(0, r.Corners[i].At.Z - r.Corners[i - 1].At.Z);
+        return up;
+    }
+
+    /// <summary>The mesh walk between two points, except where one of them (not both) is on a raised outdoor structure, a
+    /// ramp, steps or a deck: the outdoor mesh has no sound floors there.  Then the mesh walk goes to the structure's foot
+    /// and the indoor engine climbs it, the foot nearest the other end that both can reach winning.  The mesh walk stays when
+    /// no foot works, and for every point that is on the ground.</summary>
+    internal static PathResult OutdoorLeg(IPathPlanner mesh, IIndoorPlanner? planner, WorldPoint from, WorldPoint to, bool fromOutdoor, bool toOutdoor,
+                                         PathOptions options, IndoorOptions indoor)
+    {
+        if (planner == null || !indoor.RaisedStructures || !(from.HasZ && to.HasZ))
+            return mesh.FindPath(from, to, options);
+        var goalOn = toOutdoor ? planner.RaisedStructureAt(to.ToOutdoorCell()) : null;
+        var startOn = goalOn == null && fromOutdoor ? planner.RaisedStructureAt(from.ToOutdoorCell()) : null;
+        var structure = goalOn ?? startOn;
+        if (structure == null)
+            return mesh.FindPath(from, to, options);
+
+        PathResult? best = null;
+        foreach (var foot in structure.Feet(goalOn != null ? from : to))
+        {
+            PathResult? first, second;
+            if (goalOn != null)
+            {
+                first = mesh.FindPath(from, foot, options);
+                second = first.Status == PathStatus.Ok ? structure.Walk(foot, to, indoor) : null;
+            }
+            else
+            {
+                first = structure.Walk(from, foot, indoor);
+                second = first.Status == PathStatus.Ok ? mesh.FindPath(foot, to, options) : null;
+            }
+
+            if (first.Status != PathStatus.Ok || second is not { Status: PathStatus.Ok })
+                continue;
+            var joined = JoinAtFoot(first, second);
+            if (best == null || joined.Length3D < best.Length3D)
+                best = joined;
+        }
+
+        return best ?? mesh.FindPath(from, to, options);
+    }
+
+    /// <summary>Two walks that meet at a point (the end of the first is the start of the second), as one.</summary>
+    private static PathResult JoinAtFoot(PathResult first, PathResult second)
+    {
+        var corners = new List<PathCorner>(first.Corners);
+        corners[^1] = corners[^1] with { Kind = CornerKind.Turn };
+        // The second walk's first step off the foot is a hop of a body's width at most: one point per corner, not two.
+        var skip = second.Corners.Count > 2 && second.Corners[1].At.FlatDistanceTo(corners[^1].At) < 0.9
+                   && Math.Abs(second.Corners[1].At.Z - corners[^1].At.Z) <= 0.4 ? 2 : 1;
+        corners.AddRange(second.Corners.Skip(skip));
+        double len2 = 0, len3 = 0;
+        for (var i = 1; i < corners.Count; i++)
+        {
+            len2 += corners[i - 1].At.FlatDistanceTo(corners[i].At);
+            len3 += corners[i - 1].At.DistanceTo(corners[i].At);
+        }
+
+        static double Least(double a, double b) => double.IsNaN(a) ? b : double.IsNaN(b) ? a : Math.Min(a, b);
+        return new PathResult
+        {
+            Status = PathStatus.Ok,
+            Mode = $"{first.Mode}+{second.Mode}",
+            Corners = corners,
+            Length2D = len2,
+            Length3D = len3,
+            StraightDistance = corners[0].At.FlatDistanceTo(corners[^1].At),
+            MinClearance = Least(first.MinClearance, second.MinClearance),
+            ClimbClearance = Least(first.ClimbClearance, second.ClimbClearance),
+            LegsBent = first.LegsBent + second.LegsBent,
+            Cells = first.Cells.Concat(second.Cells).ToList(),
+            Note = "over a raised outdoor structure",
+            ElapsedMs = first.ElapsedMs + second.ElapsedMs,
+            PortalsAvoided = first.PortalsAvoided + second.PortalsAvoided,
+        };
     }
 
     private static PathResult Join(PathResult first, PathResult second, WorldPoint outside, bool exiting)

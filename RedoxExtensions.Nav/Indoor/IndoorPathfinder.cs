@@ -6,7 +6,7 @@ namespace RedoxExtensions.Nav.Indoor;
 /// <summary>Indoor and dungeon paths from the client dats (Plan-IndoorPathing §5.3): a cell-portal A* picks the
 /// corridor of cells, a 0.25 m floor grid over that corridor finds the walk with wall clearance, then the walk is
 /// string-pulled and checked with the exact trace.</summary>
-public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
+public sealed partial class IndoorPathfinder : IIndoorPlanner, IDisposable
 {
     public const int NodeCap = 1_500_000;
     public const float DensifySpacing = 1.5f;
@@ -435,6 +435,15 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
                 var planner = new WalkPlanner(w, grid, extra, (float)options.ClimbClearance);
                 var entry = planner.Entry(startEnd.Cell, startEnd.P, target);
                 var exit = planner.Exit(goalEnd.Cell, goalEnd.P, target, null);
+                var finishAt = goalEnd;
+                if (exit < 0 && entry >= 0 && planner.SnapGoal(goalEnd.P) is var snap and >= 0)
+                {
+                    // A goal on the very edge of a floor (a stand point at a stair's top) has no node a clear step reaches:
+                    // the nearest node within a metre is where the walk ends, and its distance is the plan's endDistance.
+                    exit = snap;
+                    finishAt = new Waypoint(grid.CellId[snap], grid.Pos(snap));
+                }
+
                 if (entry < 0 || exit < 0)
                 {
                     tried[^1] += $" {extra:0.##} {(entry < 0 ? "no start node" : "no goal node")};";
@@ -448,9 +457,9 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
                 {
                     var tf = clock.ElapsedMilliseconds;
                     var nodes = grid.PathTo(exit, prev);
-                    var walk = planner.Finish(startEnd, nodes, goalEnd, target);
+                    var walk = planner.Finish(startEnd, nodes, finishAt, target);
                     if (walk.Error == null && planner.ClimbClear > 0 && grid.Climbs(nodes))
-                        walk = KeepToTheMiddle(grid, planner, entry, exit, nodes, walk, startEnd, goalEnd, target);
+                        walk = KeepToTheMiddle(grid, planner, entry, exit, nodes, walk, startEnd, finishAt, target);
                     timings["finishMs"] = timings.GetValueOrDefault("finishMs") + clock.ElapsedMilliseconds - tf;
                     if (walk.Error == null)
                     {

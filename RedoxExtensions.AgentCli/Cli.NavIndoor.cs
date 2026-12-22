@@ -246,6 +246,8 @@ public partial class Cli
         {
             ExtraClear = parsed.Get("extra") is { } e ? double.Parse(e, System.Globalization.CultureInfo.InvariantCulture) : 0.5,
             AllowDrops = parsed.Has("allow-drops"),
+            IndoorClimbs = parsed.Has("indoor-climbs"),
+            RaisedStructures = !parsed.Has("no-structures"),
             ClimbClearance = parsed.Get("climb-clear") is { } cc ? double.Parse(cc, System.Globalization.CultureInfo.InvariantCulture) : new IndoorOptions().ClimbClearance,
             DensifyForVt = parsed.Has("densify") || format == "spec",
             KeepOuts = keepOuts,
