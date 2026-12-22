@@ -84,6 +84,19 @@ public partial class Cli
                                        (default 1.5 m) of the last.  --timeout is per point (default 60000).  Exit 1
                                        with "stuck" if it moves under 0.5 m in --stuck ms (default 3000) while
                                        running.  Stop VT first.  Needs rw.
+          go trip <to> [--plan-only] [--stop-vt] [--profile <file>] [--avoid <name|id>] [--allow-quest]
+                       [--no-gems] [--no-recalls] [--no-townnet] [--no-portals] [--format json|text]
+                                       Drive once the way nav plan finds from where the character stands: walk (as
+                                       go to --mesh), take portals, cast recalls, use gems.  <to> is as for nav plan.
+                                       NPC teleports are not used.  Refuses when VT is running or can't be told
+                                       (--stop-vt sends /vt stop first), on a read-only bridge, when dead or in
+                                       portal space.  Never turns combat on or starts VT.  Each teleport's landing is
+                                       checked; a way that fails is left out and planned again (at most 4 times).
+                                       Progress on stderr, the run as JSON on stdout (redox-trip-run/1): outcome
+                                       arrived (exit 0), stuck, died, noWay, cancelled, bridge or refused (exit 1).
+                                       --plan-only prints the plan from here and sends nothing.  The go to --mesh
+                                       tuning options (--radius, --replans, --portals, ...) apply to its walks.
+                                       Docs: Feature-TripPlanner.md.  Needs rw.
           go to ... --mesh [--z <navz>] [--portals avoid|off|strict] [--into-portal] [--fallback straight|none]
                            [--portal-use auto|first|never] [--allow-detour] [--avoid-buildings] [--wall <m>] [--replans <n>]
                            [--obstacles Npc,Monster] [--doors on|off] [--plan-only] [--navdata <dir>]
@@ -1038,6 +1051,7 @@ public partial class Cli
             ["--no-npcs"] = "no-npcs",
             ["--no-townnet"] = "no-townnet",
             ["--no-portals"] = "no-portals",
+            ["--stop-vt"] = "stop-vt",
         };
 
         private readonly Dictionary<string, string> _options = new();

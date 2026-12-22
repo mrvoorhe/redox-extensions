@@ -24,7 +24,7 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
     public readonly record struct Wall(double X1, double Y1, double X2, double Y2);
 
     /// <summary>A portal: <c>WalkIn</c> teleports on entering the radius, <c>CanUse</c> on <c>/ub usel Name</c> from within <see cref="UseRange"/>.</summary>
-    public readonly record struct Portal(double X, double Y, double Radius, double ToX, double ToY, string Name = "Portal", bool WalkIn = true, bool CanUse = true, uint Id = 0);
+    public readonly record struct Portal(double X, double Y, double Radius, double ToX, double ToY, string Name = "Portal", bool WalkIn = true, bool CanUse = true, uint Id = 0, uint? ToCell = null);
 
     /// <summary>An NPC or monster (<c>Class</c> Npc or Monster); with a <c>BlockRadius</c> it is a disc the character can't enter.</summary>
     public readonly record struct Thing(string Name, string Class, double X, double Y, double BlockRadius = 0);
@@ -116,6 +116,15 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
 
     public void TeleportAt(long at, double x, double y) => this._teleports.Add((at, x, y));
 
+    /// <summary>Moves the character now.  <paramref name="cell"/>: 0 = outdoors, else the indoor cell; null leaves it.</summary>
+    public void Teleport(double x, double y, uint? cell = null)
+    {
+        this.X = x;
+        this.Y = y;
+        if (cell is { } c)
+            this.IndoorCell = c == 0 ? null : c;
+    }
+
     private readonly List<(long At, Action Do)> _scheduled = new();
 
     /// <summary>Runs <paramref name="action"/> once the virtual clock reaches <paramref name="at"/> (a portal that appears, say).</summary>
@@ -191,10 +200,7 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
             var portal = this.Portals.FirstOrDefault(p => p.CanUse && p.Name == name
                 && Math.Sqrt(Math.Pow(p.X - this.X, 2) + Math.Pow(p.Y - this.Y, 2)) <= this.UseRange);
             if (portal != default)
-            {
-                this.X = portal.ToX;
-                this.Y = portal.ToY;
-            }
+                this.Teleport(portal.ToX, portal.ToY, portal.ToCell);
         }
 
         return true;
@@ -273,10 +279,7 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
             this.Now += dt;
             var portal = this.Portals.FirstOrDefault(p => p.WalkIn && Math.Sqrt(Math.Pow(p.X - this.X, 2) + Math.Pow(p.Y - this.Y, 2)) <= p.Radius);
             if (portal != default)
-            {
-                this.X = portal.ToX;
-                this.Y = portal.ToY;
-            }
+                this.Teleport(portal.ToX, portal.ToY, portal.ToCell);
         }
     }
 

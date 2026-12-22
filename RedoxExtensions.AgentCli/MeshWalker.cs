@@ -29,7 +29,7 @@ internal enum PortalUse
 }
 
 /// <summary>The tunables of a mesh walk (Plan-MeshWalking 5.1, 6.2).</summary>
-internal sealed class MeshWalkOptions
+internal sealed record MeshWalkOptions
 {
     /// <summary>Arrival radius at the last point (--radius).</summary>
     public double Radius { get; init; } = 1.5;

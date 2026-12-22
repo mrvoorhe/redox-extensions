@@ -29,19 +29,7 @@ public partial class Cli
         if (ways < 1)
             throw new ArgumentException("--options takes 1 or more (the best way included)");
 
-        var warnings = new List<string>();
-        var profile = TripProfile.Unknown;
-        if (parsed.Get("profile") is { } path)
-        {
-            try
-            {
-                profile = TripProfile.Parse(File.ReadAllText(path));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
-            {
-                throw new ArgumentException($"--profile {path}: {e.Message}");
-            }
-        }
+        var profile = ReadProfileOption(parsed) ?? TripProfile.Unknown;
 
         if (parsed.Has("report-links"))
             return this.NavPlanReport(parsed, profile, format);
@@ -66,37 +54,67 @@ public partial class Cli
             return ExitUsage;
         }
 
-        using var data = this.NavOpen(parsed, out _);
-        var indoor = this.RegisterIndoor(parsed);
-        var walker = new NavTripWalker(data, data.CreatePlanner(), indoor);
-        var set = TravelLinks.Build(data.Atlas);
-        var rules = TripRulesOf(parsed, profile);
-        var near = NearOption(parsed);
-
+        using var planning = this.OpenTripPlanning(parsed);
         var from = rest.Count == 1 ? new TripEnd(live, null, "where " + character + " stands")
-            : this.TripEndOf(parsed, rest[0], false, data, set, walker, near);
-        var to = this.TripEndOf(parsed, rest[^1], true, data, set, walker, near);
+            : this.TripEndOf(parsed, rest[0], false, planning.Data, planning.Set, planning.Walker, NearOption(parsed));
+        var to = this.TripEndOf(parsed, rest[^1], true, planning.Data, planning.Set, planning.Walker, NearOption(parsed));
 
+        var plans = new TripPlans(planning.Walker, planning.Walker.Resolve, planning.Set, to.Goal!, p => TripRulesOf(parsed, p), ways);
+        var answer = plans.Plan(from.At, new Dictionary<string, string>(), profile);
+        return this.WriteTripAnswer(planning, profile, from, to, answer, format);
+    }
+
+    /// <summary>--profile's file, or null without the option.</summary>
+    private static TripProfile? ReadProfileOption(Arguments parsed)
+    {
+        if (parsed.Get("profile") is not { } path)
+            return null;
+        try
+        {
+            return TripProfile.Parse(File.ReadAllText(path));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+        {
+            throw new ArgumentException($"--profile {path}: {e.Message}");
+        }
+    }
+
+    /// <summary>What both <c>nav plan</c> and <c>go trip</c> plan with.</summary>
+    private sealed record TripPlanning(NavData Data, NavDataLocation Location, NavTripWalker Walker, TravelLinkSet Set, bool Dats)
+        : IDisposable
+    {
+        public void Dispose() => this.Data.Dispose();
+    }
+
+    private TripPlanning OpenTripPlanning(Arguments parsed)
+    {
+        var data = this.NavOpen(parsed, out var location);
+        var indoor = this.RegisterIndoor(parsed);
+        return new TripPlanning(data, location, new NavTripWalker(data, data.CreatePlanner(), indoor), TravelLinks.Build(data.Atlas),
+            indoor != null);
+    }
+
+    private static JsonObject TripGoalJson(NavTripWalker walker, TripGoal goal) => goal switch
+    {
+        TripGoal.Point p => TripPosJson(walker.Resolve(p.At)),
+        TripGoal.Dungeon d => new JsonObject { ["landblock"] = d.Landblock.ToString("X4") },
+        TripGoal.Through t => new JsonObject { ["portal"] = t.Name },
+        _ => new JsonObject(),
+    };
+
+    /// <summary>The answer as <c>redox-trip/1</c> or text, with the warnings.  Exit 0 with a way, 1 without.</summary>
+    private int WriteTripAnswer(TripPlanning planning, TripProfile profile, TripEnd from, TripEnd to, TripAnswer answer, string format)
+    {
+        var walker = planning.Walker;
+        var warnings = new List<string>();
         if (!profile.Known)
             warnings.Add("no profile: your level isn't known (level-limited portals are left out) and no recalls or gems are used");
-        if (indoor == null)
+        if (!planning.Dats)
             warnings.Add("no AC client dats (--ac <dir>): dungeon walk lengths are guesses");
-        foreach (var gem in profile.Gems.Where(g => g.Count > 0 && !set.Links.Any(l => l.Kind == LinkKind.Gem && PlaceSearch.Key(l.Item!) == PlaceSearch.Key(g.Name))))
+        foreach (var gem in profile.Gems.Where(g => g.Count > 0
+                     && !planning.Set.Links.Any(l => l.Kind == LinkKind.Gem && PlaceSearch.Key(l.Item!) == PlaceSearch.Key(g.Name))))
             warnings.Add($"gem \"{gem.Name}\": the Atlas doesn't know where it lands, so it isn't used");
-
-        var planner = new TripPlanner(walker, set.Links, l => rules.Refusal(l, set.TownNetLandblocks),
-            profile.UsesUp, set.KnownWalks, new TripPlannerOptions { Ways = ways });
-        var answer = planner.Plan(from.At, to.Goal!);
         warnings.AddRange(answer.Warnings);
-
-        var fromJson = from.At is { } f ? TripPosJson(walker.Resolve(f)) : new JsonObject { ["anywhere"] = true };
-        var toJson = to.Goal switch
-        {
-            TripGoal.Point p => TripPosJson(walker.Resolve(p.At)),
-            TripGoal.Dungeon d => new JsonObject { ["landblock"] = d.Landblock.ToString("X4") },
-            TripGoal.Through t => new JsonObject { ["portal"] = t.Name },
-            _ => new JsonObject(),
-        };
 
         if (format == "text")
         {
@@ -107,8 +125,8 @@ public partial class Cli
         var json = new JsonObject
         {
             ["schema"] = "redox-trip/1",
-            ["from"] = fromJson,
-            ["to"] = toJson,
+            ["from"] = from.At is { } f ? TripPosJson(walker.Resolve(f)) : new JsonObject { ["anywhere"] = true },
+            ["to"] = TripGoalJson(walker, to.Goal!),
             ["profile"] = ProfileText(profile),
         };
         if (answer.Best is { } best)
@@ -166,7 +184,7 @@ public partial class Cli
         }
     }
 
-    private static TripPos PoseTripPos(Pose pose) => TripPos.Of(new CellPos(pose.Landcell, pose.X, pose.Y, pose.Z));
+    internal static TripPos PoseTripPos(Pose pose) => TripPos.Of(new CellPos(pose.Landcell, pose.X, pose.Y, pose.Z));
 
     private static TripRules TripRulesOf(Arguments parsed, TripProfile profile) => new()
     {
@@ -328,9 +346,9 @@ public partial class Cli
         }).ToArray());
     }
 
-    private static string Where(NavTripWalker walker, TripPos p)
+    private static string Where(ITripWalker walker, Func<TripPos, TripPos> resolve, TripPos p)
     {
-        p = walker.Resolve(p);
+        p = resolve(p);
         if (walker.Area(p) is var dungeon and > 0)
             return $"dungeon {dungeon:X4} cell {p.Cell:X8}";
         var nav = p.At?.ToNav();
@@ -340,27 +358,27 @@ public partial class Cli
             : $"cell {p.Cell:X8}";
     }
 
-    private static string StepLine(NavTripWalker walker, TripStep s)
+    internal static string StepLine(ITripWalker walker, Func<TripPos, TripPos> resolve, TripStep s)
     {
         var notes = s.Notes.Count > 0 ? "  [" + string.Join("; ", s.Notes) + "]" : "";
         if (s.Link is not { } link)
-            return FormattableString.Invariant($"walk    {s.WalkMeters:0} m to {Where(walker, s.To)}  ({s.Seconds:0.0} s){notes}");
+            return FormattableString.Invariant($"walk    {s.WalkMeters:0} m to {Where(walker, resolve, s.To)}  ({s.Seconds:0.0} s){notes}");
         var at = link.From is { } from
-            ? FormattableString.Invariant($" at {Where(walker, from)}, {s.WalkMeters:0} m walk")
+            ? FormattableString.Invariant($" at {Where(walker, resolve, from)}, {s.WalkMeters:0} m walk")
             : "";
         return FormattableString.Invariant(
-            $"{link.Kind.ToString().ToLowerInvariant(),-7} \"{link.Name}\"{at} -> {Where(walker, link.Land)}  ({s.Seconds:0.0} s, {link.Layer}){notes}");
+            $"{link.Kind.ToString().ToLowerInvariant(),-7} \"{link.Name}\"{at} -> {Where(walker, resolve, link.Land)}  ({s.Seconds:0.0} s, {link.Layer}){notes}");
     }
 
     private void WriteTripText(NavTripWalker walker, TripEnd from, TripEnd to, TripAnswer answer, List<string> warnings)
     {
-        var start = from.At is { } f ? Where(walker, f) : "anywhere";
-        var end = to.Goal is TripGoal.Point p ? Where(walker, p.At) : to.Text;
+        var start = from.At is { } f ? Where(walker, walker.Resolve, f) : "anywhere";
+        var end = to.Goal is TripGoal.Point p ? Where(walker, walker.Resolve, p.At) : to.Text;
         this._out.WriteLine($"trip {start} -> {end}");
         if (answer.Best is { } best)
         {
             foreach (var s in best.Steps)
-                this._out.WriteLine("  " + StepLine(walker, s));
+                this._out.WriteLine("  " + StepLine(walker, walker.Resolve, s));
             this._out.WriteLine(FormattableString.Invariant(
                 $"total {best.Seconds:0} s, {best.WalkMeters:0} m on foot{(best.Estimated ? " (estimated)" : "")}"));
         }

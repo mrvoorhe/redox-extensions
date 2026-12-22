@@ -1,8 +1,8 @@
-# Trip planner (`rectl nav plan`)
+# Trip planner (`rectl nav plan`, `rectl go trip`)
 
 The fastest way from one point to another by portals, the Town Network, recall spells, portal gems, NPC teleports
-and walking.  Offline: it needs the NavData, and the AC client dats for dungeons; no game.  Code:
-`RedoxExtensions.Nav/Trips/`.
+and walking.  `nav plan` is offline: it needs the NavData, and the AC client dats for dungeons; no game.  `go trip`
+drives a plan once (below).  Code: `RedoxExtensions.Nav/Trips/`, and `TripRunner.cs` in `RedoxExtensions.AgentCli`.
 
     rectl nav plan place:Holtburg place:Arwic --format text
     rectl nav plan anywhere "place:Arwic Mines" --profile profile.json
@@ -28,8 +28,8 @@ recall.  A start must be one spot, not a whole dungeon.  `--near <ew>,<ns>` pick
 | `--report-links` | the links built from the Atlas, and every portal or teleport left out with why |
 | `--ac`, `--navdata`, `--overlay`, `--server` | as for `nav path` |
 
-Exit 0 planned, 1 no way (`reason` in the JSON), 2 usage, 3 no NavData.  `-c <Char>` (asking the client for the
-profile and position) is not available yet.
+Exit 0 planned, 1 no way (`reason` in the JSON), 2 usage, 3 no NavData.  With `-c <Char>` the client is asked for
+the profile (unless `--profile`), and one point is enough: the start is where the character stands.
 
 ## Profile
 
@@ -59,6 +59,38 @@ only when they are on a candidate route, at most 80 walks and 20 s for the best 
 
 A portal seen with no destination borrows the destination of a same-named portal within 50 m (or in its cell); else it
 is left out and listed by `--report-links`.
+
+## Driving a trip (`rectl go trip`)
+
+    rectl -c <Char> go trip place:Arwic --plan-only
+    rectl -c <Char> go trip "place:Arwic Mines" --stop-vt
+
+Plans from where the character stands, with the same options and rules as `nav plan` (except NPC teleports, which it
+can't do), and drives the best way once.  Needs rw.  `--plan-only` prints the plan (`redox-trip/1`) and sends nothing.
+
+| Step | What is sent |
+|---|---|
+| walk | the mesh walk of `go to --mesh` (keys; `/ub usel <door or portal>`); its tuning options apply |
+| portal | the same walk with `--into-portal` |
+| recall | `/ub mexec getisspellknown[id]`, then `/ub mexec actiontrycastbyid[id]` until 1 (2 = impossible; 12 tries) |
+| gem | `/ub usei <item>`, once more if no teleport comes in 10 s; not sent when the item isn't carried |
+| after a teleport | `/ub mexec isportaling[]` until 0 |
+
+Before anything moves it refuses (`outcome: "refused"`): a read-only bridge; health 0; `isportaling[]` not 0 or
+unanswered; VT running.  VT is told from the newest `[VTank] Macro started/stopped` line the journal still has; with
+none it can't be told, and it refuses too.  `--stop-vt` sends `/vt stop` in both cases (and fails if a running VT
+doesn't say it stopped).  It never starts VT or turns combat on, and keeps running under attack.
+
+**Landing.**  The landing's landblock (outdoors also within 60 m), two reads in a row, within 20 s.  A wrong landing,
+no teleport, a failed cast, a missing gem or a walk that fails on the way to a link leaves that link out for the rest
+of the trip and plans again from where the character is, at most 4 times.  A stuck final walk plans again once, and
+ends `stuck` unless the new plan has a teleport.
+
+**Ends** (`redox-trip-run/1`, `outcome`): `arrived` (exit 0); `stuck`; `noWay`; `died` (health 0, a death line in
+chat, or a teleport nobody asked for that brought vitae); `cancelled` (Ctrl+C, or VT started on the way); `bridge`;
+`refused`.  All but `arrived` exit 1.  The JSON has `reason`, `plans`, `replans`, `seconds`, `start`, `end`, `steps`
+(each with `plan`, `step`, `kind`, `id`, `name`, `outcome`, `seconds`, `detail`), `banned` and `warnings`.  Progress
+goes to stderr, a line a step.
 
 ## Limits
 
