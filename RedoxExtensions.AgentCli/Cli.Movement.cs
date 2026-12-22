@@ -99,11 +99,13 @@ public partial class Cli
     {
         if (parsed.Positionals.Count == 0)
         {
-            this._err.WriteLine($"go needs a move: {string.Join(", ", MoveActions.Keys)}, turn <degrees>, face <heading> or to <ew> <ns>");
+            this._err.WriteLine($"go needs a move: {string.Join(", ", MoveActions.Keys)}, turn <degrees>, face <heading> or to <ew> <ns>, or trip <to>");
             return ExitUsage;
         }
 
         var first = parsed.Positionals[0].ToLowerInvariant();
+        if (first == "trip")
+            return this.GoTrip(instance, parsed);
         if ((parsed.Has("mesh") || parsed.Has("plan-only")) && (first != "to" || !parsed.Has("mesh")))
         {
             this._err.WriteLine("--mesh and --plan-only go with go to, e.g. rectl go to 42.1 -33.7 --mesh");
@@ -155,19 +157,8 @@ public partial class Cli
                 return ExitUsage;
             }
 
-            var radius = 1.5;
-            if (parsed.Get("radius") is { } radiusText
-                && (!double.TryParse(radiusText, NumberStyles.Float, CultureInfo.InvariantCulture, out radius) || radius < 0.3 || radius > 50))
-            {
-                this._err.WriteLine($"--radius takes meters from 0.3 to 50, not '{radiusText}'");
+            if (!this.TryParseGoToTuning(parsed, out var radius, out var stuckMs))
                 return ExitUsage;
-            }
-            var stuckMs = parsed.GetInt("stuck") ?? DefaultGoToStuckMs;
-            if (stuckMs < 500)
-            {
-                this._err.WriteLine("--stuck takes at least 500 ms");
-                return ExitUsage;
-            }
 
             var forward = planOnly ? "" : KeyFor(MoveActions["forward"]);
             var turnLeft = planOnly ? "" : KeyFor(MoveActions["turnleft"]);
@@ -256,6 +247,27 @@ public partial class Cli
         }
 
         return this.WithMoveCancel(() => this.HoldMoves(instance, presses));
+    }
+
+    /// <summary>--radius and --stuck of go to and go trip.</summary>
+    private bool TryParseGoToTuning(Arguments parsed, out double radius, out int stuckMs)
+    {
+        radius = 1.5;
+        stuckMs = parsed.GetInt("stuck") ?? DefaultGoToStuckMs;
+        if (parsed.Get("radius") is { } radiusText
+            && (!double.TryParse(radiusText, NumberStyles.Float, CultureInfo.InvariantCulture, out radius) || radius < 0.3 || radius > 50))
+        {
+            this._err.WriteLine($"--radius takes meters from 0.3 to 50, not '{radiusText}'");
+            return false;
+        }
+
+        if (stuckMs < 500)
+        {
+            this._err.WriteLine("--stuck takes at least 500 ms");
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>Runs a move with Ctrl+C turned into a clean stop (keys let go) rather than killing rectl mid-hold.</summary>
@@ -700,8 +712,12 @@ public partial class Cli
         return ExitFailed;
     }
 
-    internal bool TryReadPose(BridgeClient client, out Pose pose, out int exit)
+    internal bool TryReadPose(BridgeClient client, out Pose pose, out int exit) => this.TryReadPose(client, out pose, out exit, out _);
+
+    /// <summary>The same, with the health the state reports (null when it says none).</summary>
+    private bool TryReadPose(BridgeClient client, out Pose pose, out int exit, out int? health)
     {
+        health = null;
         pose = null;
         exit = ExitOk;
         var response = client.Send("state");
@@ -725,6 +741,7 @@ public partial class Cli
             location["y"].GetValue<double>(),
             location["z"].GetValue<double>(),
             location["heading"].GetValue<double>());
+        health = response["result"]["vitals"]?["health"]?.GetValue<int>();
         return true;
     }
 
