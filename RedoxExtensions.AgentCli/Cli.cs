@@ -156,6 +156,18 @@ public partial class Cli
                                        Plan a walk on the RynthNav navmesh (offline: no game needed).  z is VT
                                        units (meters/240).  Prints the corners as JSON.  Exit 1 if the path is
                                        partial or there is none, 3 if there is no NavData.
+          nav plan <from> <to> [--profile <file>] [--options <n>] [--format json|text] [--allow-quest]
+                   [--avoid <name|id>]... [--no-gems] [--no-recalls] [--no-npcs] [--no-townnet] [--no-portals]
+                   [--near <ew>,<ns>] [--place-type <type>] [--ac <dats dir>]
+                                       The fastest trip by portals, Town Network, recalls, portal gems, NPC
+                                       teleports and walking (offline).  A point: <ew>,<ns>[,<z>], nav:, map:,
+                                       cell:<hex>,<x>,<y>,<z>, place:<name>, landblock:<hex> (a dungeon: anywhere
+                                       in it); <to> also portal:<name|id> (go through it), <from> also anywhere
+                                       (start with a gem or recall).  Recalls and gems need --profile
+                                       (redox-travel-profile/1).  Exit 1 no way (the reason is in the JSON), 3 no
+                                       NavData.  Docs: docs/design/Feature-TripPlanner.md
+          nav plan --report-links      The links the planner builds from the Atlas, by kind and layer, and every
+                                       portal or teleport left out with why
           nav find <name> [--type NPC|Vendor|Portal|Town|...] [--near <ew>,<ns>] [--wait <s>] [--limit <n>]
                                        Places in the merged Atlas (every layer, observed files included) whose
                                        name contains <name> (case, spaces, apostrophes, hyphens ignored): position,
@@ -983,6 +995,8 @@ public partial class Cli
             ["--step"] = "step",
             ["--min"] = "min",
             ["--depth-max"] = "depth-max",
+            ["--profile"] = "profile",
+            ["--options"] = "options",
         };
 
         /// <summary>Options that take more than one value (joined with spaces).</summary>
@@ -1011,6 +1025,13 @@ public partial class Cli
             ["--fresh"] = "fresh",
             ["--samples"] = "samples",
             ["--strict-z"] = "strict-z",
+            ["--report-links"] = "report-links",
+            ["--allow-quest"] = "allow-quest",
+            ["--no-gems"] = "no-gems",
+            ["--no-recalls"] = "no-recalls",
+            ["--no-npcs"] = "no-npcs",
+            ["--no-townnet"] = "no-townnet",
+            ["--no-portals"] = "no-portals",
         };
 
         private readonly Dictionary<string, string> _options = new();

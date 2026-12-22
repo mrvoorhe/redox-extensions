@@ -22,6 +22,36 @@ public sealed record MapPortal(WorldPoint At, CellPos? Cell, string Name, WorldP
     public bool Closed { get; init; }
 }
 
+/// <summary>
+/// A portal record with everything it says, on the map or not (most stand in dungeons): what the trip planner builds
+/// its links from.  <see cref="NavAtlas.Portals"/> keeps only those on the map with a map destination, for the walker's
+/// keep-outs.
+/// </summary>
+/// <param name="At">Where it stands on the map (from x/y, else ns/ew); null when only the cell is known.</param>
+/// <param name="To">Where it lands on the map or in its cell; null when only <see cref="DestCellId"/> is known.</param>
+public sealed record PortalRecord(string Name, string? CellId, CellPos? Cell, WorldPoint? At, string? DestCellId, CellPos? DestCell,
+                                  WorldPoint? To, string Layer)
+{
+    public int MinLevel { get; init; }
+
+    public int MaxLevel { get; init; }
+
+    public bool Quest { get; init; }
+
+    public bool Closed { get; init; }
+
+    public string? OpId { get; init; }
+
+    public string? Confidence { get; init; }
+
+    public long? Guid { get; init; }
+
+    public IReadOnlyList<string>? Tags { get; init; }
+}
+
+/// <summary>A dungeon the Atlas names, with its landblock.</summary>
+public sealed record MapDungeon(string Name, ushort Landblock);
+
 public sealed record MapLocation(string Name, string Type, WorldPoint? At, CellPos? Cell, string Layer, string? OpId)
 {
     /// <summary>The record's cell as 8 hex digits, also when it has no x/y (<see cref="Cell"/> then stays null).</summary>
@@ -480,6 +510,11 @@ public sealed class NavAtlas
 
     public IReadOnlyList<MapPortal> Portals { get; }
 
+    /// <summary>Every portal record, including those <see cref="Portals"/> leaves out.</summary>
+    public IReadOnlyList<PortalRecord> PortalRecords { get; private init; } = Array.Empty<PortalRecord>();
+
+    public IReadOnlyList<MapDungeon> Dungeons { get; private init; } = Array.Empty<MapDungeon>();
+
     public IReadOnlyList<MapLocation> Locations { get; }
 
     public IReadOnlyList<MapRecall> Recalls { get; }
@@ -509,10 +544,15 @@ public sealed class NavAtlas
     /// <summary>An atlas built from records, without any files (tests, and tools that compare against a hand-made world).</summary>
     public static NavAtlas Create(IEnumerable<MapPortal>? portals = null, IEnumerable<MapLocation>? locations = null,
                                   IEnumerable<MapRecall>? recalls = null, TownNetwork? townNet = null,
-                                  IEnumerable<MapTeleport>? teleports = null) =>
+                                  IEnumerable<MapTeleport>? teleports = null, IEnumerable<PortalRecord>? portalRecords = null,
+                                  IEnumerable<MapDungeon>? dungeons = null) =>
         new((portals ?? Array.Empty<MapPortal>()).ToList(), (locations ?? Array.Empty<MapLocation>()).ToList(),
             (recalls ?? Array.Empty<MapRecall>()).ToList(), townNet ?? TownNetwork.Empty,
-            (teleports ?? Array.Empty<MapTeleport>()).ToList(), Array.Empty<string>());
+            (teleports ?? Array.Empty<MapTeleport>()).ToList(), Array.Empty<string>())
+        {
+            PortalRecords = (portalRecords ?? Array.Empty<PortalRecord>()).ToList(),
+            Dungeons = (dungeons ?? Array.Empty<MapDungeon>()).ToList(),
+        };
 
     public static NavAtlas Load(NavDataLocation loc, NavOverlay overlay)
     {
@@ -528,16 +568,19 @@ public sealed class NavAtlas
 
         List<MapPortal> portals;
         List<MapLocation> locations;
+        List<PortalRecord> portalRecords;
         var locOps = files.Where(f => f.Kind is "locations" or "portals").ToList();
         if (locOps.Count == 0 && atlas != null)
         {
             (portals, locations) = BaseLocations(atlas);
+            portalRecords = BasePortalRecords(atlas);
         }
         else
         {
             var recs = AtlasMerge.MergeLocations(atlas, locOps, warnings);
             portals = AtlasMerge.ToPortals(recs);
             locations = AtlasMerge.ToLocations(recs);
+            portalRecords = AtlasMerge.ToPortalRecords(recs);
         }
 
         var recallRecs = text != null ? BaseRecalls(text) : new List<JsonObject>();
@@ -557,7 +600,11 @@ public sealed class NavAtlas
                 r["perCharacter"]?.GetValueKind() == JsonValueKind.True, AtlasMerge.LayerOf(r), NavOverlay.Str(r["_op"]), r);
         }).ToList();
 
-        return new NavAtlas(portals, locations, recalls, townNet, teleports, warnings);
+        return new NavAtlas(portals, locations, recalls, townNet, teleports, warnings)
+        {
+            PortalRecords = portalRecords,
+            Dungeons = text != null ? BaseDungeons(text) : new List<MapDungeon>(),
+        };
     }
 
     private static JsonObject? ReadObject(string path, List<string> warnings)
@@ -581,6 +628,33 @@ public sealed class NavAtlas
             foreach (var e in arr.EnumerateArray())
                 if (e.ValueKind == JsonValueKind.Object && JsonNode.Parse(e.GetRawText()) is JsonObject o)
                     list.Add(o);
+        return list;
+    }
+
+    private static List<PortalRecord> BasePortalRecords(Atlas atlas) =>
+        atlas.Locations.Where(l => l.Type.Equals("Portal", StringComparison.Ordinal)).Select(l => new PortalRecord(
+            l.Name, l.Cell, null, l.OnMap ? WorldPoint.FromNav(l.Ew, l.Ns) : null,
+            l.HasDest && l.DestCell.Length > 0 ? l.DestCell : null, null,
+            l.HasDest && l.DestOnMap ? WorldPoint.FromNav(l.DestEw, l.DestNs) : null, "base")
+        {
+            MinLevel = l.MinLevel, MaxLevel = l.MaxLevel, Quest = l.Quest, Closed = l.Closed,
+        }).ToList();
+
+    /// <summary>The Dungeon records' landblocks (<c>lb</c>): their position is the entrance, not the dungeon.</summary>
+    private static List<MapDungeon> BaseDungeons(string text)
+    {
+        var list = new List<MapDungeon>();
+        using var doc = JsonDocument.Parse(text);
+        if (!doc.RootElement.TryGetProperty("locations", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var e in arr.EnumerateArray())
+        {
+            if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty("type", out var t) && t.GetString() == "Dungeon"
+                && e.TryGetProperty("name", out var n) && n.GetString() is { } name && e.TryGetProperty("lb", out var lb)
+                && ushort.TryParse(lb.GetString(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var landblock))
+                list.Add(new MapDungeon(name, landblock));
+        }
+
         return list;
     }
 
@@ -770,6 +844,32 @@ internal static class AtlasMerge
             {
                 CellId = NavOverlay.Str(r["cell"]), DestCellId = r["dest"] is JsonObject dc ? NavOverlay.Str(dc["cell"]) : null,
                 Quest = r["quest"]?.GetValueKind() == JsonValueKind.True, Closed = r["closed"]?.GetValueKind() == JsonValueKind.True,
+            });
+        }
+
+        return portals;
+    }
+
+    public static List<PortalRecord> ToPortalRecords(List<JsonObject> recs)
+    {
+        var portals = new List<PortalRecord>();
+        foreach (var r in recs)
+        {
+            if (!string.Equals(NavOverlay.Str(r["type"]), "Portal", StringComparison.Ordinal))
+                continue;
+            var dest = r["dest"] as JsonObject;
+            WorldPoint? to = dest != null && TryWorld(dest, out var dx, out var dy)
+                ? new WorldPoint(dx, dy, CellOf(dest)?.Z ?? double.NaN)
+                : null;
+            portals.Add(new PortalRecord(NavOverlay.Str(r["name"]) ?? "", NavOverlay.Str(r["cell"]), CellOf(r),
+                OnMap(r) ? WorldOf(r) : null, dest == null ? null : NavOverlay.Str(dest["cell"]), dest == null ? null : CellOf(dest),
+                to, LayerOf(r))
+            {
+                MinLevel = (int)(NavOverlay.Num(r["minLevel"]) ?? 0), MaxLevel = (int)(NavOverlay.Num(r["maxLevel"]) ?? 0),
+                Quest = r["quest"]?.GetValueKind() == JsonValueKind.True, Closed = r["closed"]?.GetValueKind() == JsonValueKind.True,
+                OpId = NavOverlay.Str(r["_op"]), Confidence = NavOverlay.Str(r["_confidence"]),
+                Guid = NavOverlay.Num(r["guid"]) is { } g ? (long)g : null,
+                Tags = r["tags"] is JsonArray tags ? tags.Select(t => NavOverlay.Str(t) ?? "").Where(t => t.Length > 0).ToList() : null,
             });
         }
 

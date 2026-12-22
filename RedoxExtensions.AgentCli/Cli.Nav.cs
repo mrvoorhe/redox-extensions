@@ -21,7 +21,7 @@ public partial class Cli
     {
         if (parsed.Positionals.Count == 0)
         {
-            this._err.WriteLine("Usage: rectl nav path|find|scout|info|where|check|emit|validate|clearance|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
+            this._err.WriteLine("Usage: rectl nav path|plan|find|scout|info|where|check|emit|validate|clearance|dats|cells|locate|index|townnet-check ...  Run 'rectl help'.");
             return ExitUsage;
         }
 
@@ -29,11 +29,12 @@ public partial class Cli
         var rest = parsed.Positionals.Skip(1).ToList();
         try
         {
-            if (sub is "path" or "locate" or "groundtruth")
+            if (sub is "path" or "plan" or "locate" or "groundtruth")
                 this.RegisterIndoor(parsed);
             return sub switch
             {
                 "path" => this.ExpandPathPlaces(parsed, rest) ? this.NavPath(parsed, rest) : ExitUsage,
+                "plan" => this.NavPlan(parsed, rest),
                 "find" => this.NavFind(parsed, rest),
                 "scout" => this.NavScout(parsed, rest),
                 "info" => this.NavInfo(parsed, rest),

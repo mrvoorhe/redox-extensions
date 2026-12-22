@@ -140,6 +140,15 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
             return DungeonIndex.ReadHeader(dats.Read(landcell)) is { } h && (h.Flags & 0x01) == 0;
     }
 
+    /// <summary>An EnvCell's origin in world coordinates, from its header alone (no geometry is loaded).</summary>
+    internal WorldPoint? CellOrigin(uint landcell)
+    {
+        if (!Cells.IsIndoor(landcell) || Dats is not { } dats)
+            return null;
+        lock (_gate)
+            return DungeonIndex.ReadHeader(dats.Read(landcell)) is { } h ? WorldPoint.FromCell(landcell, h.X, h.Y, h.Z) : null;
+    }
+
     public bool CanPlan(CellPos start, CellPos goal) => Dats != null && start.Landblock == goal.Landblock;
 
     public double? WalkCost(CellPos start, CellPos goal)
