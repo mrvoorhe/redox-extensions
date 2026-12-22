@@ -14,6 +14,10 @@ internal sealed class Footprint
     public float Radius;
     public float ZMin, ZMax;
     public string Source = "";
+
+    /// <summary>The cell this solid belongs to; 0 = in the way wherever it is.</summary>
+    public uint Cell;
+
     public float MinX, MinY, MaxX, MaxY;
 
     /// <summary>A filled polygon that is neither flat nor upright (a sloped ceiling over a ramp): only the part of it
@@ -246,6 +250,7 @@ internal sealed class IndoorWorld
         _passages.Clear();
         _passageBoxes.Clear();
         _entries.Clear();
+        _touching.Clear();
     }
 
     /// <summary>Floors of a cell from its own cell structure (not from objects standing in it).</summary>
@@ -419,6 +424,7 @@ internal sealed class IndoorWorld
         Doorways.Clear();
         DoorwaysOf.Clear();
         Bounds.Clear();
+        _touching.Clear();
         foreach (var c in Cells.Values)
         {
             if ((c.Flags & 0x01) == 0)
@@ -536,7 +542,7 @@ internal sealed class IndoorWorld
 
     /// <summary>Follows the straight segment a-b along the floor from cell <paramref name="start"/>; it may change cell
     /// only through a doorway.  The cells visited, or null with the reason.</summary>
-    public List<uint>? Trace(Vector3 a, Vector3 b, uint start, out string why, float step = 0.05f)
+    public List<uint>? Trace(Vector3 a, Vector3 b, uint start, out string why, float step = 0.05f, List<uint>? perStep = null)
     {
         why = "";
         if (!Cells.TryGetValue(start, out var cur))
@@ -546,6 +552,7 @@ internal sealed class IndoorWorld
         }
 
         var cells = new List<uint> { start };
+        perStep?.Add(start);
         var len = Vector2.Distance(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y));
         var n = Math.Max(1, (int)MathF.Ceiling(len / step));
         var prev = a;
@@ -591,6 +598,7 @@ internal sealed class IndoorWorld
                     cells.Add(cur.Id);
                     prevZ = late.Z;
                     prev = p;
+                    perStep?.Add(cur.Id);
                     continue;
                 }
 
@@ -610,6 +618,7 @@ internal sealed class IndoorWorld
             }
 
             prev = p;
+            perStep?.Add(cur.Id);
         }
 
         return cells;
@@ -645,44 +654,85 @@ internal sealed class IndoorWorld
             if (!_solidCells.Add(id) || !Cells.TryGetValue(id, out var c))
                 continue;
             foreach (var wall in c.Walls)
-                AddSolid(Footprint.FromPolygon(wall, $"wall {id:X8}"));
+                AddSolid(Footprint.FromPolygon(wall, $"wall {id:X8}"), id);
             if (_models == null)
                 continue;
             foreach (var s in c.Stabs)
             {
                 var shape = _models.Get(s.Id);
                 if (!shape.IsEmpty)
-                    AddShape(shape, s.Origin, s.Rotation, 1f, $"object {s.Id:X8} in {id:X8}", floors: false);
+                    AddShape(shape, s.Origin, s.Rotation, 1f, $"object {s.Id:X8} in {id:X8}", floors: false, cell: id);
             }
         }
     }
 
-    public void AddShape(ModelShape shape, Vector3 origin, Quaternion rot, float scale, string source, bool polygons = true, bool floors = true)
+    public void AddShape(ModelShape shape, Vector3 origin, Quaternion rot, float scale, string source, bool polygons = true, bool floors = true, uint cell = 0)
     {
         if (polygons)
             foreach (var poly in shape.Polygons)
             {
                 var p = poly.Select(v => Vector3.Transform(v * scale, rot) + origin).ToArray();
                 if (floors || !IsObjectFloor(p))
-                    AddSolid(Footprint.FromPolygon(p, source));
+                    AddSolid(Footprint.FromPolygon(p, source), cell);
             }
         foreach (var (o, r, h) in shape.Cylinders)
         {
             var c = Vector3.Transform(o * scale, rot) + origin;
-            AddSolid(Footprint.Disc(c.X, c.Y, r * scale, c.Z, c.Z + h * scale, source));
+            AddSolid(Footprint.Disc(c.X, c.Y, r * scale, c.Z, c.Z + h * scale, source), cell);
         }
 
         foreach (var (o, r) in shape.Spheres)
         {
             var c = Vector3.Transform(o * scale, rot) + origin;
-            AddSolid(Footprint.Disc(c.X, c.Y, r * scale, c.Z - r * scale, c.Z + r * scale, source));
+            AddSolid(Footprint.Disc(c.X, c.Y, r * scale, c.Z - r * scale, c.Z + r * scale, source), cell);
         }
     }
 
     public ModelShape? Model(uint id) => _models?.Get(id);
 
-    public void AddSolid(Footprint f)
+    private readonly Dictionary<uint, HashSet<uint>> _touching = new();
+
+    /// <summary>Can a walker in cell <paramref name="from"/> run into the solids of cell <paramref name="of"/>?  The
+    /// client collides a body only with its own cell and the cells it reaches through the portals it touches; cells of
+    /// a dungeon may share the same space without being connected there.  This takes every chain of portals that stays
+    /// within <see cref="NavGrid.ClearMax"/> of the walker's cell, so it is never less than what the client tests.</summary>
+    public bool Touches(uint from, uint of) => from == 0 || of == 0 || from == of || !Cells.ContainsKey(from) || Touching(from).Contains(of);
+
+    private HashSet<uint> Touching(uint from)
     {
+        if (_touching.TryGetValue(from, out var known))
+            return known;
+        var set = new HashSet<uint> { from };
+        var home = Cells[from];
+        var own = home.Floors.Where(f => !ObjectFloors.Contains(f)).Concat(home.Walls).Concat(home.Portals.Select(p => p.Polygon))
+            .SelectMany(p => p).ToList();
+        if (own.Count > 0)
+        {
+            var reach = new Vector3(NavGrid.ClearMax);
+            var min = own.Aggregate(Vector3.Min) - reach;
+            var max = own.Aggregate(Vector3.Max) + reach + new Vector3(0, 0, BodyHeight);
+            var queue = new Queue<EnvCell>();
+            queue.Enqueue(home);
+            while (queue.TryDequeue(out var c))
+                foreach (var p in c.Portals)
+                {
+                    if (p.OtherCell == 0xFFFF || p.Polygon.Length < 3 || !Cells.TryGetValue(Full(c, p.OtherCell), out var next) || set.Contains(next.Id))
+                        continue;
+                    var lo = p.Polygon.Aggregate(Vector3.Min);
+                    var hi = p.Polygon.Aggregate(Vector3.Max);
+                    if (lo.X > max.X || hi.X < min.X || lo.Y > max.Y || hi.Y < min.Y || lo.Z > max.Z || hi.Z < min.Z)
+                        continue;
+                    set.Add(next.Id);
+                    queue.Enqueue(next);
+                }
+        }
+
+        return _touching[from] = set;
+    }
+
+    public void AddSolid(Footprint f, uint cell = 0)
+    {
+        f.Cell = cell;
         Solids.Add(f);
         for (var bx = (int)MathF.Floor(f.MinX / Bucket); bx <= (int)MathF.Floor(f.MaxX / Bucket); bx++)
             for (var by = (int)MathF.Floor(f.MinY / Bucket); by <= (int)MathF.Floor(f.MaxY / Bucket); by++)
@@ -708,7 +758,9 @@ internal sealed class IndoorWorld
             }
     }
 
-    public float SolidDist(float x, float y, float z, float limit, out Footprint? which)
+    /// <summary>The distance to the nearest solid in the way of feet at (x, y, z) in <paramref name="cell"/>
+    /// (0 = whichever cell: every solid counts), up to <paramref name="limit"/>.</summary>
+    public float SolidDist(float x, float y, float z, float limit, out Footprint? which, uint cell = 0)
     {
         which = null;
         var best = limit;
@@ -723,7 +775,7 @@ internal sealed class IndoorWorld
                 {
                     if (x < f.MinX - best || x > f.MaxX + best || y < f.MinY - best || y > f.MaxY + best)
                         continue;
-                    if (!f.Blocks(z))
+                    if (!f.Blocks(z) || !Touches(cell, f.Cell))
                         continue;
                     var d = f.Dist(x, y, z);
                     if (d < best)

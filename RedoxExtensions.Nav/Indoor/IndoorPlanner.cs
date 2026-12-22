@@ -170,23 +170,31 @@ internal sealed class WalkPlanner
         for (var i = 0; i <= n; i++)
         {
             var p = Vector3.Lerp(a, b, i / (float)n);
-            if (!InReach(p, target) && _g.ClearAt(p) < clear - EdgeSlack)
+            if (!InReach(p, target) && _g.ClearAt(p, 0, out _) < clear - EdgeSlack)
             {
                 why = $"({p.X:F2},{p.Y:F2}) near a floor edge";
                 return false;
             }
         }
 
-        if (_w.Trace(a, b, cell, out why) == null)
+        var steps = new List<uint>();
+        if (_w.Trace(a, b, cell, out why, perStep: steps) == null)
             return false;
         for (var i = 0; i <= n; i++)
         {
             var p = Vector3.Lerp(a, b, i / (float)n);
             if (InReach(p, target))
                 continue;
-            if (_g.ClearAt(p, 0.1f) >= clear + _g.ClearSlack && _g.PortalClearAt(p) >= MustPortal + _g.ClearSlack)
+            var at = CellAt(steps, i / (float)n);
+            if (_g.ClearAt(p, at, out _) < clear - EdgeSlack)
+            {
+                why = $"({p.X:F2},{p.Y:F2}) near a floor edge";
+                return false;
+            }
+
+            if (_g.ClearAt(p, at, out var own, 0.1f) >= clear + _g.ClearSlack && own && _g.PortalClearAt(p) >= MustPortal + _g.ClearSlack)
                 continue;
-            var d = _w.SolidDist(p.X, p.Y, p.Z, clear + 0.01f, out var f);
+            var d = _w.SolidDist(p.X, p.Y, p.Z, clear + 0.01f, out var f, at);
             if (d < clear)
             {
                 why = $"({p.X:F2},{p.Y:F2}) {d:F2} m from {f!.Source}";
@@ -204,6 +212,9 @@ internal sealed class WalkPlanner
         why = "";
         return true;
     }
+
+    /// <summary>The cell a traced segment is in at t (0 to 1) of its way.</summary>
+    private static uint CellAt(List<uint> steps, float t) => steps[(int)MathF.Round(t * (steps.Count - 1))];
 
     private bool InReach(Vector3 p, PortalZone? target) =>
         target != null && Vector2.Distance(new Vector2(p.X, p.Y), new Vector2(target.Pos.X, target.Pos.Y)) < target.Radius + _w.AgentRadius;
@@ -231,7 +242,8 @@ internal sealed class WalkPlanner
             if (i == 0)
                 continue;
             var a = walk.Points[i - 1];
-            var trace = _w.Trace(a.P, wp.P, a.Cell, out var why);
+            var steps = new List<uint>();
+            var trace = _w.Trace(a.P, wp.P, a.Cell, out var why, perStep: steps);
             if (trace == null)
             {
                 walk.Error = $"segment {i}: {why}";
@@ -261,7 +273,8 @@ internal sealed class WalkPlanner
 
                 if (InReach(p, target))
                     continue;
-                var d = _w.SolidDist(p.X, p.Y, p.Z, 3f, out var f);
+                var at = CellAt(steps, k / (float)n);
+                var d = _w.SolidDist(p.X, p.Y, p.Z, 3f, out var f, at);
                 if (d < walk.MinClear)
                 {
                     walk.MinClear = d;
@@ -274,7 +287,7 @@ internal sealed class WalkPlanner
                     return;
                 }
 
-                var edge = _g.ClearAt(p);
+                var edge = _g.ClearAt(p, at, out _);
                 if (edge < MustClear - EdgeSlack)
                 {
                     walk.Error = $"segment {i} passes {edge:F2} m from a floor edge";

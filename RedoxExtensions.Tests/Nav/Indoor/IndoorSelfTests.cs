@@ -370,6 +370,66 @@ public class IndoorSelfTests
         Assert.That(flat, Has.Count.EqualTo(2), "level, no narrow doorway: nothing added");
     }
 
+    /// <summary>Dungeon cells may share space without being connected there, and the client collides a body only with
+    /// the cells it reaches through portals (Facility Hub 8A020307's ceiling crosses 8A0201C9's ramp).</summary>
+    [Test]
+    public void ACellSharingTheSpaceButNotReachableIsNotInTheWay()
+    {
+        var w = TwoRooms();
+        var other = new EnvCell { Id = C, Floors = { Quad(3, 0, 7, 10, -2) }, Walls = { Quad(3, 0, 7, 10, 1) } };
+        w.Cells[C] = other;
+        w.Derive();
+        w.EnsureSolids(new[] { A, B, C });
+        Assert.That(w.SolidDist(5, 5, 0, 1, out _, A), Is.EqualTo(1), "C's ceiling is not in A");
+        Assert.That(w.SolidDist(5, 5, 0, 1, out _, C), Is.EqualTo(0).Within(0.01f));
+        var r = Plan(w, A, new Vector3(1, 5, 0), B, new Vector3(18, 5, 0));
+        Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+
+        Join(w.Cells[A], other, Wall(3, 4, 3, 6, -2, 2));
+        w.Derive();
+        Assert.That(w.SolidDist(5, 5, 0, 1, out _, A), Is.EqualTo(0).Within(0.01f), "reached through a portal, it is");
+    }
+
+    /// <summary>A doorway into a floorless cell has no floor beyond it to compare, but the way out of the air is still
+    /// a ledge when every floor there is out of step: the cell route keeps to the stair (Facility Hub 8A020146 over
+    /// 8A020112, 6 m down), here one only the last rung of clearance passes.</summary>
+    [Test]
+    public void TheCellRouteDoesNotFallThroughAnAirCell()
+    {
+        var w = new IndoorWorld { Landblock = Lb, AgentRadius = 0.5f, StepUpLimit = 0.6f, StepDownLimit = 1.5f };
+        const uint Air = 0x01010102, S1 = 0x01010103, S2 = 0x01010104, S3 = 0x01010105, S4 = 0x01010106, S5 = 0x01010107;
+        EnvCell Add(uint id, params Vector3[][] floors)
+        {
+            var c = new EnvCell { Id = id };
+            c.Floors.AddRange(floors);
+            return w.Cells[id] = c;
+        }
+
+        var top = Add(A, Quad(0, 0, 10, 10, 3));
+        var bottom = Add(B, Quad(10, 0, 20, 10, 0));
+        var air = Add(Air);
+        var s1 = Add(S1, Quad(4, 10, 5.2f, 14, 3));
+        var s2 = Add(S2, Quad(4, 14, 5.2f, 15.2f, 3));
+        var s3 = Add(S3, new[] { new Vector3(5.2f, 14, 3), new Vector3(13, 14, 0), new Vector3(13, 15.2f, 0), new Vector3(5.2f, 15.2f, 3) });
+        var s4 = Add(S4, Quad(13, 14, 14.2f, 15.2f, 0));
+        var s5 = Add(S5, Quad(13, 10, 14.2f, 14, 0));
+        Join(top, air, Wall(10, 4, 10, 6, 3, 6));
+        Join(air, bottom, Quad(10, 0, 20, 10, 3));
+        Join(top, s1, Wall(4, 10, 5.2f, 10, 3, 6));
+        Join(s1, s2, Wall(4, 14, 5.2f, 14, 3, 6));
+        Join(s2, s3, Wall(5.2f, 14, 5.2f, 15.2f, 3, 6));
+        Join(s3, s4, Wall(13, 14, 13, 15.2f, 0, 3));
+        Join(s4, s5, Wall(13, 14, 14.2f, 14, 0, 3));
+        Join(s5, bottom, Wall(13, 10, 14.2f, 10, 0, 3));
+        w.Derive();
+
+        var down = Plan(w, A, new Vector3(2, 5, 3), B, new Vector3(18, 5, 0));
+        Assert.That(down.Status, Is.EqualTo(PathStatus.Ok), down.Note);
+        Assert.That(down.Cells, Does.Contain(S3).And.Not.Contain(Air));
+        var up = Plan(w, B, new Vector3(18, 5, 0), A, new Vector3(2, 5, 3));
+        Assert.That(up.Status, Is.EqualTo(PathStatus.Ok), up.Note);
+    }
+
     private static float SegmentDistance(Vector2 p, Vector2 a, Vector2 b)
     {
         var ab = b - a;

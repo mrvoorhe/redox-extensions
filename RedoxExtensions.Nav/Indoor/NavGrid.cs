@@ -182,7 +182,7 @@ internal sealed class NavGrid
                         {
                             float bx = MathF.Max(0, MathF.Max(f.MinX - X[i], X[i] - f.MaxX));
                             float by = MathF.Max(0, MathF.Max(f.MinY - Y[i], Y[i] - f.MaxY));
-                            if (bx * bx + by * by >= Clear[i] * Clear[i] || !f.Blocks(Z[i]))
+                            if (bx * bx + by * by >= Clear[i] * Clear[i] || !f.Blocks(Z[i]) || !_w.Touches(CellId[i], f.Cell))
                                 continue;
                             var d = f.Dist(X[i], Y[i], Z[i]);
                             if (d < Clear[i])
@@ -327,14 +327,28 @@ internal sealed class NavGrid
     }
 
     /// <summary>The clearance of the grid node under p (within <paramref name="maxDz"/> of its height), 0 where there
-    /// is none.</summary>
-    public float ClearAt(Vector3 p, float maxDz = 1.0f)
+    /// is none.  Cells can share space, so the node of <paramref name="cell"/> is taken where there is one
+    /// (<paramref name="own"/>); with cell 0, the roomiest.</summary>
+    public float ClearAt(Vector3 p, uint cell, out bool own, float maxDz = 1.0f)
     {
         var m = -1;
+        var roomiest = 0f;
+        own = false;
         foreach (var k in At(Idx(p.X), Idx(p.Y)))
-            if (m < 0 || MathF.Abs(Z[k] - p.Z) < MathF.Abs(Z[m] - p.Z))
+        {
+            var dz = MathF.Abs(Z[k] - p.Z);
+            if (dz > maxDz)
+                continue;
+            roomiest = MathF.Max(roomiest, Clear[k]);
+            var mine = CellId[k] == cell;
+            if (m < 0 || (mine && !own) || (mine == own && dz < MathF.Abs(Z[m] - p.Z)))
+            {
                 m = k;
-        return m < 0 || MathF.Abs(Z[m] - p.Z) > maxDz ? 0 : Clear[m];
+                own = mine;
+            }
+        }
+
+        return cell == 0 ? roomiest : m < 0 ? 0 : Clear[m];
     }
 
     /// <summary>The keep-out clearance of the grid node under p (within 0.1 m of its height), 0 where there is none.</summary>
