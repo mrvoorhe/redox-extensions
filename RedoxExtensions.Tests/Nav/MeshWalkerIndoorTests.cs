@@ -324,6 +324,29 @@ public class MeshWalkerIndoorTests
         Assert.That(game.IsClosed(door), Is.False);
     }
 
+    /// <summary>A turn just beyond a shut door: he taps forward and settles against it, for ever, never running long enough
+    /// for the stuck watch (Facility Hub, "timeout 31 m short").</summary>
+    [Test]
+    public void TappingAgainstADoorIsStuckNotATimeout()
+    {
+        using var world = SyntheticWorld.Bake(SyntheticWorld.Floor(0, 0, 180, 192));
+        using var data = world.Open();
+        IndoorPlanners.Register(new UPlanner
+        {
+            Shape = (a, b) => new()
+            {
+                Corner(a.X, a.Y, CornerKind.Start), Corner(97.3, 76, CornerKind.Turn), Corner(97.3, b.Y, CornerKind.Turn), Corner(b.X, b.Y, CornerKind.Goal),
+            },
+        });
+        var (game, _) = RoomWithDoor();
+
+        var result = Walker(data, game).Run(new[] { Goal });
+
+        Assert.That(result.Outcome, Is.EqualTo("stuck"));
+        Assert.That(result.Legs.Single().Hint, Does.Contain("without moving"));
+        Assert.That(result.Legs.Single().ElapsedMs, Is.LessThan(40000));
+    }
+
     [Test]
     public void ADoorUsedByTheWalkIsNotUsedAgainWithinTwentyFiveSeconds()
     {

@@ -70,6 +70,13 @@ internal sealed class KeySteerer
     private long _forwardSince = -1;
     private long _turnSince = -1;
 
+    /// <summary>A turn key held this long without turning the character by 3 degrees is let go for a poll.  The plugin
+    /// renews a held key without a new key down, so a turn the game has dropped (a use of a portal still pending took
+    /// over his movement) would never start again.</summary>
+    private const int DeadTurnMs = 700;
+    private double _turnAnchor;
+    private long _turnAnchorAt;
+
     public KeySteerer(IKeyPresser keys, string forward, string turnLeft, string turnRight, Stopwatch clock)
         : this(keys, forward, turnLeft, turnRight, () => clock.ElapsedMilliseconds)
     {
@@ -150,6 +157,18 @@ internal sealed class KeySteerer
                 this._turnSince = -1;
             }
         }
+        if (turnKey == null || !this.Active(turnKey) || Math.Abs(Cli.SignedAngle(pose.Heading - this._turnAnchor)) >= 3)
+        {
+            this._turnAnchor = pose.Heading;
+            this._turnAnchorAt = now;
+        }
+        else if (now - this._turnAnchorAt >= DeadTurnMs)
+        {
+            this.Release(turnKey);
+            this._turnSince = -1;
+            turnKey = null;
+        }
+
         if (turnKey != null)
         {
             var lease = Math.Clamp((int)Math.Round((Math.Abs(off) - tolerance / 2) / (this.TurnRate ?? Cli.AssumedTurnRate)), Cli.MinLeaseMs, Cli.MoveLeaseMs);

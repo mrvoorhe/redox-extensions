@@ -161,6 +161,18 @@ internal sealed record MeshWalkOptions
     /// clips the wall's corner (the first turn below the Halls drop, 2026-12-04).</summary>
     public double IndoorCornerReach { get; init; } = 0.5;
 
+    /// <summary>A corner to stop at indoors (a door to open, a sharp turn) is reached within this: the shortest tap of
+    /// the forward key moves a fast character 1.7 m (measured), so a closer stop is luck.</summary>
+    public double IndoorStopReach { get; init; } = 1.0;
+
+    /// <summary>After <see cref="IndoorStopPatienceMs"/> within 3 m of a door's corner, this is near enough to use it.</summary>
+    public double IndoorStopReachLate { get; init; } = 2.0;
+    public int IndoorStopPatienceMs { get; init; } = 3000;
+
+    /// <summary>Setting off this often from one spot (0.3 m) is being stuck.  Near a point to stop at the forward taps are
+    /// shorter than a poll, so each is a new start, and the stuck watch only sees runs.</summary>
+    public int StuckTaps { get; init; } = 15;
+
     /// <summary>Indoors a turn over this many degrees is stopped at, not run through: at 11 m/s the poll and the key take
     /// him 1-2 m past it, off a stair landing (Facility Hub 8A02015E: onto the next flight, wedged) or into a portal.</summary>
     public double IndoorStopTurnDegrees { get; init; } = 60;
@@ -1035,6 +1047,10 @@ internal sealed class MeshWalker
         var best = length;
         var bestAt = legStart;
         var offSince = -1L;
+        var stopIdx = -1;
+        Cli.Pose tappedAt = null;
+        var taps = 0;
+        var nearStopSince = 0L;
         var lastMeshCheck = legStart;
         var lastWorldAt = legStart;
         var lastRadius = lastLeg && o.IntoPortal ? this.ApproachRadius(goal) : o.Radius;
@@ -1072,6 +1088,17 @@ internal sealed class MeshWalker
                 : indoors ? o.IndoorCornerReach : o.CornerReach;
 
             var stop = !straight && !isLastCorner && !special && indoors && this.IsIndoorStop(corners, idx);
+
+            if (stop || special && corners[idx].Kind == CornerKind.Door)
+            {
+                if (stopIdx != idx && at.FlatDistanceTo(target) <= 3)
+                {
+                    stopIdx = idx;
+                    nearStopSince = this._clock.Now;
+                }
+
+                radius = special && stopIdx == idx && this._clock.Now - nearStopSince >= o.IndoorStopPatienceMs ? o.IndoorStopReachLate : o.IndoorStopReach;
+            }
 
             double? maxRunOff = null;
             if (!isLastCorner && !special && this.IsSharp(corners, idx, at))
@@ -1159,6 +1186,22 @@ internal sealed class MeshWalker
                 {
                     st.WorldReplans++;
                     return FollowEnd.WorldReplan;
+                }
+            }
+
+            if (step.ForwardStarted)
+            {
+                if (tappedAt == null || tappedAt.DistanceTo(this._pose) >= 0.3)
+                {
+                    tappedAt = this._pose;
+                    taps = 0;
+                }
+
+                if (++taps > o.StuckTaps)
+                {
+                    st.StuckWhy = $"set off {o.StuckTaps} times without moving, {step.Distance:0.0} m short of a corner";
+                    st.StuckOnGap = straight || corners[idx].LegIn is LegKind.Gap or LegKind.ManualLink;
+                    return FollowEnd.Stuck;
                 }
             }
 

@@ -119,6 +119,18 @@ public class KeySteererTests
         Assert.That(near.KeysPressed, Does.Contain(FakeGame.Forward));
     }
 
+    /// <summary>Facility Hub: a portal use still pending took his turn away, and a renewed key never gave it back.</summary>
+    [Test]
+    public void ATurnTheGameDroppedIsPressedAgain()
+    {
+        var game = new FakeGame(100, 100, 0);
+        game.At(300, game.DropHeldKeys);
+
+        var step = Drive(game, Steerer(game), new WorldPoint(100, 60), last: true, radius: 1.5, maxPolls: 150);
+
+        Assert.That(step.Kind, Is.EqualTo(SteerKind.Arrived));
+    }
+
     [Test]
     public void MaxRunOffOverridesTheRunLimit()
     {

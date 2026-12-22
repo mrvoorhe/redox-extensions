@@ -139,6 +139,8 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
         this.KeysPressed.Add(key);
         if (this.RefuseWith != null)
             return this.RefuseWith;
+        if (!this.Active(key))
+            this._dropped.Remove(key);
         this._leases[key] = this.Now + holdMs;
         return null;
     }
@@ -146,8 +148,18 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
     public void Release(IEnumerable<string> keys)
     {
         foreach (var key in keys)
+        {
             this._leases.Remove(key);
+            this._dropped.Remove(key);
+        }
     }
+
+    /// <summary>The game drops the motions of the keys held now, as when it moves him itself: a renewed press does nothing
+    /// until the key has been up.</summary>
+    public void DropHeldKeys() => this._dropped.UnionWith(this._leases.Keys.Where(this.Active));
+
+    private readonly HashSet<string> _dropped = new();
+    private bool Moves(string key) => this.Active(key) && !this._dropped.Contains(key);
 
     public IReadOnlyList<WorldObject> Query(IReadOnlyList<string> classes, double nearMeters)
     {
@@ -249,7 +261,7 @@ internal sealed class FakeGame : IPoseSource, IKeyPresser, IWalkClock, IWorldQue
                 this._teleports.Remove(teleport);
             }
 
-            var turn = (this.Active(TurnRight) ? 1 : 0) - (this.Active(TurnLeft) ? 1 : 0);
+            var turn = (this.Moves(TurnRight) ? 1 : 0) - (this.Moves(TurnLeft) ? 1 : 0);
             this.Heading += turn * this.TurnDegreesPerSecond * dt / 1000.0;
 
             if (this.Active(Forward))
