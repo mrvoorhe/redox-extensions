@@ -50,7 +50,7 @@ public partial class Cli
         TripPos? live = null;
         if (character != null && (rest.Count == 1 || !profile.Known))
         {
-            if (!this.TryReadLiveTraveller(character, out var liveProfile, out var liveAt, out var why))
+            if (!this.TryReadLiveTraveller(parsed, out var liveProfile, out var liveAt, out var why))
             {
                 this._err.WriteLine(why);
                 return ExitFailed;
@@ -85,7 +85,7 @@ public partial class Cli
             warnings.Add($"gem \"{gem.Name}\": the Atlas doesn't know where it lands, so it isn't used");
 
         var planner = new TripPlanner(walker, set.Links, l => rules.Refusal(l, set.TownNetLandblocks),
-            l => l.Kind == LinkKind.Gem && profile.Gem(l.Item!)?.UsedUp != false, set.KnownWalks, new TripPlannerOptions { Ways = ways });
+            profile.UsesUp, set.KnownWalks, new TripPlannerOptions { Ways = ways });
         var answer = planner.Plan(from.At, to.Goal!);
         warnings.AddRange(answer.Warnings);
 
@@ -136,17 +136,37 @@ public partial class Cli
         return answer.Best != null ? ExitOk : ExitFailed;
     }
 
-    /// <summary>
-    /// The seam for Plan-TripPlanner §6: the character's profile and position, asked of his client over the bridge
-    /// (<c>travel</c>).  Not built yet, so it says so.
-    /// </summary>
-    private bool TryReadLiveTraveller(string character, out TripProfile? profile, out TripPos? at, out string error)
+    /// <summary>The character's profile and position, asked of its client over the bridge (Plan-TripPlanner §6).</summary>
+    private bool TryReadLiveTraveller(Arguments parsed, out TripProfile? profile, out TripPos? at, out string error)
     {
         profile = null;
         at = null;
-        error = $"asking {character}'s client for its profile and position is not available yet: give <from> and <to>, and --profile <file>";
-        return false;
+        var locator = new InstanceLocator(InstanceLocator.ResolveDirectory(parsed.Get("dir"), this._getEnv), this._isAlive);
+        var instance = locator.Select(parsed.Get("character"), parsed.GetInt("pid"), out error);
+        if (instance == null)
+            return false;
+        try
+        {
+            using var client = Connect(instance, DefaultWaitTimeoutMs);
+            if (!this.TryReadPose(client, out var pose, out _))
+            {
+                error = $"{instance.Character}'s client didn't give its position";
+                return false;
+            }
+
+            at = PoseTripPos(pose);
+            profile = TripProfile.Parse(ReadTravelProfile(client, this.NavLoadAtlas(parsed)).ToJsonString());
+            return true;
+        }
+        catch (Exception e) when (e is TravelProfileException or FormatException or IOException or System.Text.Json.JsonException
+                                      or System.Net.Sockets.SocketException)
+        {
+            error = $"{instance.Character}'s travel profile couldn't be read: {e.Message}";
+            return false;
+        }
     }
+
+    private static TripPos PoseTripPos(Pose pose) => TripPos.Of(new CellPos(pose.Landcell, pose.X, pose.Y, pose.Z));
 
     private static TripRules TripRulesOf(Arguments parsed, TripProfile profile) => new()
     {

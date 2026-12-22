@@ -140,4 +140,26 @@ public class TripLinksTests
         Assert.That(TripPlaces.Resolve(atlas, "mite maze").Dungeon, Is.EqualTo(0x01F8));
         Assert.That(() => TripPlaces.Resolve(atlas, "nobody"), Throws.TypeOf<PlaceSearchException>());
     }
+
+    [Test]
+    public void ATownNetworkPortalIsNotRetailWhateverItsLayer()
+    {
+        var link = new TravelLink("portal:1", LinkKind.Portal, "Portal to Arwic", null, new TripPos(0xC6A90009, null)) { Layer = "base" };
+        Assert.That(link.Retail, Is.True);
+        Assert.That((link with { TownNet = true }).Retail, Is.False);
+        Assert.That((link with { Layer = "ilt" }).Retail, Is.False);
+    }
+
+    [TestCase(null, null, true)]
+    [TestCase(null, true, false)]
+    [TestCase(null, false, true)]
+    [TestCase(false, null, false)]
+    [TestCase(true, true, true)]
+    public void AGemIsUsedUpAsTheItemSaysElseTheOverlayElseYes(bool? item, bool? reusable, bool usedUp)
+    {
+        var profile = new TripProfile { Known = true, Gems = new[] { new CarriedGem("Arwic Gem", 1, item) } };
+        var link = new TravelLink("gem:1", LinkKind.Gem, "Arwic Gem", null, new TripPos(0xC6A90009, null)) { Item = "Arwic Gem", Reusable = reusable };
+        Assert.That(profile.UsesUp(link), Is.EqualTo(usedUp));
+        Assert.That(profile.UsesUp(link with { Kind = LinkKind.Portal }), Is.False);
+    }
 }

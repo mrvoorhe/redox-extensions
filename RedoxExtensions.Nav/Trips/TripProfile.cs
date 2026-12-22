@@ -37,6 +37,10 @@ public sealed class TripProfile
         return Gems.FirstOrDefault(g => g.Count > 0 && PlaceSearch.Key(g.Name) == key);
     }
 
+    /// <summary>Whether taking the link may cost the item: what the item says, else what the overlay says, else yes.</summary>
+    public bool UsesUp(TravelLink link) =>
+        link.Kind == LinkKind.Gem && (Gem(link.Item!)?.UsedUp ?? !(link.Reusable ?? false));
+
     /// <exception cref="FormatException">Not a profile, with what is wrong.</exception>
     public static TripProfile Parse(string text)
     {

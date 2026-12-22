@@ -51,8 +51,14 @@ public sealed record TravelLink(string Id, LinkKind Kind, string Name, TripPos? 
 
     public IReadOnlyList<string> Notes { get; init; } = Array.Empty<string>();
 
-    /// <summary>Retail data not yet seen on the server.</summary>
-    public bool Retail => Layer is "base" or "common";
+    /// <summary>One of the Town Network's own portals (into it or out of it).</summary>
+    public bool TownNet { get; init; }
+
+    /// <summary>A gem the overlay says is used up (false) or not (true); null = not said.</summary>
+    public bool? Reusable { get; init; }
+
+    /// <summary>Retail data that may differ on the server.  The Town Network is used there every day, so it doesn't count.</summary>
+    public bool Retail => !TownNet && Layer is ("base" or "common");
 }
 
 /// <summary>A walk whose length is already known (the Town Network file's), so it needs no planning.</summary>
@@ -243,7 +249,7 @@ public static class TravelLinks
             links.Add(new TravelLink(Unique($"portal:{d.From.Cell:X8}:{PlaceSearch.Key(d.Name)}"), LinkKind.Portal, d.Name.Trim(), d.From, d.Land!.Value)
             {
                 MinLevel = d.Min, MaxLevel = d.Max, Quest = d.Quest, Closed = d.Closed, NoOlthoi = d.NoOlthoi, Layer = d.Layer,
-                Confidence = d.Confidence, Guid = d.Guid, Notes = d.Notes,
+                Confidence = d.Confidence, Guid = d.Guid, Notes = d.Notes, TownNet = d.TownNet,
             });
         }
 
@@ -388,6 +394,7 @@ public static class TravelLinks
             links.Add(new TravelLink(unique($"gem:{PlaceSearch.Key(item)}"), LinkKind.Gem, item, null, land.Value)
             {
                 Item = item, Layer = t.Layer, Confidence = NavOverlay.Str(t.Record["_confidence"]),
+                Reusable = t.Record["reusable"]?.GetValueKind() switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null },
             });
             return;
         }
