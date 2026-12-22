@@ -102,6 +102,9 @@ public sealed class PathResult
     public int Gaps { get; init; }
     public bool DetourGuardTripped { get; init; }
     public double MinClearance { get; init; } = double.NaN;
+    /// <summary>The least clearance kept where the walk climbs (stairs, ramps, their landings and turns): NaN when it doesn't.
+    /// Only the indoor planner measures it.</summary>
+    public double ClimbClearance { get; init; } = double.NaN;
     /// <summary>Corners moved or added to keep the legs (not only the corners) <see cref="PathOptions.WallClearance"/> off walls.</summary>
     public int LegsBent { get; init; }
     public IReadOnlyList<uint> Cells { get; init; } = Array.Empty<uint>();

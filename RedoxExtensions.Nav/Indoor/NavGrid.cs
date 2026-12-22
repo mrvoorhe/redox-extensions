@@ -265,8 +265,100 @@ internal sealed class NavGrid
 
     private float StepCost(int i, int j)
     {
-        var near = MathF.Max(0, ClearMax - MathF.Min(Clear[j], PortalClear[j]));
+        var clear = MathF.Min(Clear[j], PortalClear[j]);
+        var near = MathF.Max(0, ClearMax - clear);
+        if (ClimbTarget > 0 && Climb[j])
+            near += ClimbPenalty * MathF.Max(0, ClimbTarget - clear);
         return Dist3(i, j) * (1 + near);
+    }
+
+    /// <summary>Rise over run (and at least <see cref="SlopeRise"/> of rise) between two neighbouring nodes that makes
+    /// both of them part of a stair or ramp.</summary>
+    public const float SlopeGrade = 0.15f, SlopeRise = 0.04f;
+    /// <summary>How far past the nodes of a stair or ramp the climb zone reaches: its landings and the turns before it.</summary>
+    public const float ClimbMargin = 2f;
+    /// <summary>Extra cost of a step per metre short of <see cref="ClimbTarget"/> of clearance, inside the climb zone.</summary>
+    public const float ClimbPenalty = 4f;
+
+    /// <summary>When above 0, the search keeps this far from walls and floor edges in the climb zone, where the strip
+    /// allows, and otherwise takes the middle of what there is.</summary>
+    public float ClimbTarget;
+
+    private bool[]? _sloped, _climb;
+
+    /// <summary>The nodes that stand on a stair or ramp: a neighbour is higher or lower by a grade of
+    /// <see cref="SlopeGrade"/> or more.</summary>
+    public bool[] Sloped
+    {
+        get
+        {
+            if (_sloped != null)
+                return _sloped;
+            var s = new bool[Count];
+            for (var i = 0; i < Count; i++)
+                for (var k = NbrStart[i]; k < NbrStart[i + 1]; k++)
+                {
+                    var j = Nbr[k];
+                    var rise = MathF.Abs(Z[j] - Z[i]);
+                    if (rise >= SlopeRise && rise >= SlopeGrade * Flat(i, j))
+                        s[i] = s[j] = true;
+                }
+
+            return _sloped = s;
+        }
+    }
+
+    /// <summary>The climb zone: the stair and ramp nodes and every node within <see cref="ClimbMargin"/> of one along
+    /// the floor.  Corners of a climb, and its landings, are in it.</summary>
+    public bool[] Climb
+    {
+        get
+        {
+            if (_climb != null)
+                return _climb;
+            var dist = new float[Count];
+            Array.Fill(dist, float.MaxValue);
+            var pq = new PriorityQueue<int, float>();
+            for (var i = 0; i < Count; i++)
+                if (Sloped[i])
+                {
+                    dist[i] = 0;
+                    pq.Enqueue(i, 0);
+                }
+
+            while (pq.TryDequeue(out var i, out var d))
+            {
+                if (d > dist[i])
+                    continue;
+                for (var k = NbrStart[i]; k < NbrStart[i + 1]; k++)
+                {
+                    var j = Nbr[k];
+                    var nd = d + Flat(i, j);
+                    if (nd < dist[j] && nd <= ClimbMargin)
+                    {
+                        dist[j] = nd;
+                        pq.Enqueue(j, nd);
+                    }
+                }
+            }
+
+            var zone = new bool[Count];
+            for (var i = 0; i < Count; i++)
+                zone[i] = dist[i] <= ClimbMargin;
+            return _climb = zone;
+        }
+    }
+
+    /// <summary>Does the path stand on a stair or ramp anywhere?</summary>
+    public bool Climbs(IReadOnlyList<int> path) => path.Any(n => Sloped[n]);
+
+    /// <summary>Is p in the climb zone: is the node under it (within 0.6 m of its height) one of the zone's?</summary>
+    public bool ClimbAt(Vector3 p)
+    {
+        foreach (var k in At(Idx(p.X), Idx(p.Y)))
+            if (MathF.Abs(Z[k] - p.Z) <= 0.6f && Climb[k])
+                return true;
+        return false;
     }
 
     /// <summary>Shortest walking costs from one node over the nodes that pass <paramref name="ok"/>, with a mild extra

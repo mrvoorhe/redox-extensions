@@ -15,6 +15,11 @@ internal sealed class Walk
     public string MinClearAt = "";
     public int Cells;
     public string? Error;
+    /// <summary>Why the string-pulled walk was refused when the grid nodes were taken instead (null otherwise).</summary>
+    public string? PullError;
+    /// <summary>The least clearance (walls, objects, floor edges) kept anywhere in the climb zone, float.MaxValue when
+    /// the walk has none.</summary>
+    public float ClimbClear = float.MaxValue;
 }
 
 /// <summary>Plans and checks walks over one <see cref="NavGrid"/>, keeping <c>radius + extra</c> from walls and objects.</summary>
@@ -30,10 +35,23 @@ internal sealed class WalkPlanner
     private readonly NavGrid _g;
     public readonly float PassClear, PassPortal, SmoothClear, MustClear, MustPortal;
 
-    public WalkPlanner(IndoorWorld w, NavGrid g, float extra = DefaultExtra)
+    /// <summary>The clearance a climb's corners aim for where the strip allows (0 = none: climbs are walked like
+    /// flat floor).</summary>
+    public readonly float ClimbClear;
+
+    /// <summary>Corners of a climb closer than this (flat) are merged: points 0.35 m apart wedged a walker.</summary>
+    public const float MinClimbSpacing = 0.9f;
+
+    /// <summary>The climb clearance leaves out the walk's first and last metre: its ends are where the caller put them.</summary>
+    public const float ClimbEndMargin = 1f;
+
+    private static float Flat(Vector3 a, Vector3 b) => Vector2.Distance(new Vector2(a.X, a.Y), new Vector2(b.X, b.Y));
+
+    public WalkPlanner(IndoorWorld w, NavGrid g, float extra = DefaultExtra, float climbClear = 0)
     {
         _w = w;
         _g = g;
+        ClimbClear = climbClear;
         EdgeSlack = g.Cell;
         var r = w.AgentRadius;
         PassClear = r + extra;
@@ -86,12 +104,14 @@ internal sealed class WalkPlanner
 
     /// <summary>The finished walk: start, the grid nodes, end; string-pulled, rounded, then checked.  A segment that
     /// fails the check is replaced by the grid nodes it skipped.</summary>
-    public Walk Finish(Waypoint start, IReadOnlyList<int> nodes, Waypoint? end, PortalZone? target)
+    public Walk Finish(Waypoint start, IReadOnlyList<int> nodes, Waypoint? end, PortalZone? target, bool climb = false)
     {
         var raw = new List<Waypoint> { start };
         raw.AddRange(nodes.Select(n => new Waypoint(_g.CellId[n], _g.Pos(n))));
         if (end != null)
             raw.Add(end);
+        if (climb && ClimbClear > 0)
+            return FinishClimb(raw, nodes, end != null, target);
         var kept = Straighten(raw, target);
         var points = new List<Waypoint>();
         for (var k = 0; k < kept.Count; k++)
@@ -118,7 +138,10 @@ internal sealed class WalkPlanner
             var plain = new Walk { Points = raw };
             Check(plain, target);
             if (plain.Error == null)
+            {
+                plain.PullError = walk.Error;
                 return plain;
+            }
         }
 
         return walk;
@@ -170,9 +193,11 @@ internal sealed class WalkPlanner
     }
 
     /// <summary>Greedy string pulling: the indices of raw kept, from each kept point the furthest later point a clear
-    /// straight segment reaches.</summary>
-    public List<int> Straighten(List<Waypoint> raw, PortalZone? target)
+    /// straight segment reaches (<paramref name="ok"/>: raw indices from and to; by default a segment that keeps
+    /// <see cref="SmoothClear"/>).</summary>
+    public List<int> Straighten(List<Waypoint> raw, PortalZone? target, Func<int, int, bool>? ok = null)
     {
+        ok ??= (a, b) => SegmentOk(raw[a].P, raw[a].Cell, raw[b].P, target, SmoothClear, out _);
         var kept = new List<int> { 0 };
         var i = 0;
         while (i < raw.Count - 1)
@@ -181,7 +206,7 @@ internal sealed class WalkPlanner
             int lo = i + 1, hi = raw.Count - 1;
             for (var k = hi; k > lo; k = Math.Max(lo, k - Math.Max(1, (k - lo) / 2)))
             {
-                if (SegmentOk(raw[i].P, raw[i].Cell, raw[k].P, target, SmoothClear, out _))
+                if (ok(i, k))
                 {
                     j = k;
                     break;
@@ -191,13 +216,173 @@ internal sealed class WalkPlanner
                     break;
             }
 
-            while (j + 1 < raw.Count && SegmentOk(raw[i].P, raw[i].Cell, raw[j + 1].P, target, SmoothClear, out _))
+            while (j + 1 < raw.Count && ok(i, j + 1))
                 j++;
             kept.Add(j);
             i = j;
         }
 
         return kept;
+    }
+
+    /// <summary>The finished walk of a climb (a stair or ramp, and the landings and turns beside it).  The string pull
+    /// keeps <see cref="ClimbClear"/> from walls and floor edges there, or what the grid path itself kept when the strip
+    /// is narrower, so a corner stands a metre off the inside edge and not on it; segments are checked to end in the
+    /// cell their waypoint names, or one with the same floor; corners closer than <see cref="MinClimbSpacing"/> are
+    /// merged.  The walk's <see cref="Walk.Error"/> says when it fails the check: the caller keeps its other walk then.</summary>
+    private Walk FinishClimb(List<Waypoint> raw, IReadOnlyList<int> nodes, bool hasEnd, PortalZone? target)
+    {
+        var rawNode = new int[raw.Count];
+        Array.Fill(rawNode, -1);
+        for (var i = 0; i < nodes.Count; i++)
+            rawNode[i + 1] = nodes[i];
+        var zone = new bool[raw.Count];
+        for (var i = 0; i < raw.Count; i++)
+            zone[i] = rawNode[i] >= 0 && _g.Climb[rawNode[i]];
+        if (raw.Count > 1)
+        {
+            zone[0] = zone[1];
+            zone[^1] = zone[^2];
+        }
+
+        bool Ok(int a, int b)
+        {
+            var inZone = false;
+            var seen = float.MaxValue;
+            for (var t = a; t <= b; t++)
+            {
+                inZone |= zone[t];
+                if (rawNode[t] >= 0)
+                    seen = MathF.Min(seen, _g.Clear[rawNode[t]]);
+            }
+
+            var need = inZone ? MathF.Max(SmoothClear, MathF.Min(ClimbClear, seen)) : SmoothClear;
+            if (!SegmentOk(raw[a].P, raw[a].Cell, raw[b].P, target, need, out _))
+                return false;
+            var trace = _w.Trace(raw[a].P, raw[b].P, raw[a].Cell, out _);
+            return trace != null && (trace[^1] == raw[b].Cell || SameFloor(trace[^1], raw[b].P));
+        }
+
+        var kept = Straighten(raw, target, Ok);
+        var points = new List<Waypoint>();
+        for (var k = 0; k < kept.Count; k++)
+        {
+            var w = Rounded(raw[kept[k]]);
+            if (k > 0)
+            {
+                var trace = _w.Trace(points[^1].P, w.P, points[^1].Cell, out _);
+                if (trace == null && kept[k] - kept[k - 1] > 1)
+                {
+                    for (var i = kept[k - 1] + 1; i < kept[k]; i++)
+                        points.Add(raw[i]);
+                }
+                else if (trace != null && trace[^1] != w.Cell && SameFloor(trace[^1], w.P))
+                    w = Rounded(new Waypoint(trace[^1], w.P));
+            }
+
+            points.Add(w);
+        }
+
+        // A corner right beside an end is dropped only if the walk keeps its clearance without it.
+        var inner = new List<Waypoint>(points);
+        MergeClose(inner, target, false);
+        var walk = new Walk { Points = inner };
+        Check(walk, target);
+        MergeClose(points, target, true);
+        if (points.Count < inner.Count)
+        {
+            var ends = new Walk { Points = points };
+            Check(ends, target);
+            if (ends.Error == null && (walk.Error != null || ends.ClimbClear >= walk.ClimbClear - 0.02f))
+                return ends;
+        }
+
+        return walk;
+    }
+
+    /// <summary>Is p on a floor of <paramref name="cell"/> at its own height (cells can share a floor at a stair top)?</summary>
+    private bool SameFloor(uint cell, Vector3 p) =>
+        _w.Cells.TryGetValue(cell, out var c) && _w.FloorZ(c, p.X, p.Y, p.Z, 0.02f) is { } z && MathF.Abs(z - p.Z) <= 0.03f;
+
+    /// <summary>One point per corner on a climb: of two corners closer than <see cref="MinClimbSpacing"/>, one is dropped,
+    /// or both become the point between them, whichever stays clear of the walls and keeps the segments around it in
+    /// their cells; the one with the most clearance wins.  A corner beside an end of the walk (the caller's start or goal)
+    /// goes only with <paramref name="atEnds"/>.</summary>
+    private void MergeClose(List<Waypoint> pts, PortalZone? target, bool atEnds)
+    {
+        float Gap(Waypoint a, Waypoint b) => Vector2.Distance(new Vector2(a.P.X, a.P.Y), new Vector2(b.P.X, b.P.Y));
+        // The ends are where the caller put them, however near a wall: a segment into one needs only the body's clearance.
+        bool Joins(Waypoint a, Waypoint b, bool toEnd)
+        {
+            var need = toEnd ? MustClear
+                : MathF.Max(SmoothClear, MathF.Min(ClimbClear, MathF.Min(_g.ClearAt(a.P, a.Cell, out _), _g.ClearAt(b.P, b.Cell, out _))));
+            if (!SegmentOk(a.P, a.Cell, b.P, target, need, out _))
+                return false;
+            var trace = _w.Trace(a.P, b.P, a.Cell, out _);
+            return trace != null && trace[^1] == b.Cell;
+        }
+
+        for (var q = 1; q < pts.Count; q++)
+        {
+            var p = q - 1;
+            if (Gap(pts[p], pts[q]) >= MinClimbSpacing || !(_g.ClimbAt(pts[p].P) || _g.ClimbAt(pts[q].P)))
+                continue;
+            bool first = p == 0, last = q == pts.Count - 1;
+            if (first && last)
+                continue;
+            if ((first || last) && !atEnds)
+                continue;
+            if (first)
+            {
+                if (Joins(pts[p], pts[q + 1], true))
+                {
+                    pts.RemoveAt(q);
+                    q--;
+                }
+
+                continue;
+            }
+
+            if (last)
+            {
+                if (Joins(pts[p - 1], pts[q], true))
+                {
+                    pts.RemoveAt(p);
+                    q--;
+                }
+
+                continue;
+            }
+
+            var before = pts[p - 1];
+            var after = pts[q + 1];
+            var mid = new Vector3((pts[p].P.X + pts[q].P.X) / 2, (pts[p].P.Y + pts[q].P.Y) / 2, 0);
+            var middle = (Waypoint?)null;
+            foreach (var cell in new[] { pts[q].Cell, pts[p].Cell })
+                if (middle == null && _w.Cells.TryGetValue(cell, out var c) && _w.FloorZ(c, mid.X, mid.Y, (pts[p].P.Z + pts[q].P.Z) / 2, 0.02f) is { } z
+                    && MathF.Abs(z - (pts[p].P.Z + pts[q].P.Z) / 2) <= 0.3f)
+                    middle = Rounded(new Waypoint(cell, mid with { Z = z }));
+            var options = new List<Waypoint> { pts[p], pts[q] };
+            if (middle != null)
+                options.Add(middle);
+            Waypoint? pick = null;
+            var best = -1f;
+            foreach (var o in options)
+            {
+                var clear = _g.ClearAt(o.P, o.Cell, out _);
+                if (clear > best + 1e-3f && Joins(before, o, p == 1) && Joins(o, after, q == pts.Count - 2))
+                {
+                    best = clear;
+                    pick = o;
+                }
+            }
+
+            if (pick == null)
+                continue;
+            pts.RemoveRange(p, 2);
+            pts.Insert(p, pick);
+            q = Math.Max(0, p - 1);
+        }
     }
 
     /// <summary>A straight segment the walker can follow: on the floor, through doorways only, clear of walls,
@@ -268,6 +453,7 @@ internal sealed class WalkPlanner
         walk.Length = 0;
         walk.MinClear = float.MaxValue;
         walk.MinPortalClear = float.MaxValue;
+        walk.ClimbClear = float.MaxValue;
         walk.Error = null;
         var cells = new HashSet<uint>();
         for (var i = 0; i < walk.Points.Count; i++)
@@ -335,6 +521,9 @@ internal sealed class WalkPlanner
                     walk.Error = $"segment {i} passes {edge:F2} m from a floor edge";
                     return;
                 }
+
+                if (_g.ClimbAt(p) && Flat(p, walk.Points[0].P) >= ClimbEndMargin && Flat(p, walk.Points[^1].P) >= ClimbEndMargin)
+                    walk.ClimbClear = MathF.Min(walk.ClimbClear, MathF.Min(d, edge));
             }
 
             walk.Length += Vector3.Distance(a.P, wp.P);

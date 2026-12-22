@@ -210,7 +210,7 @@ public partial class Cli
           nav info <ew> <ns> | <landblock hex>
                                        Tile kind, floors, wall distance and nearest portals at a point
           nav path --from-cell <landcell> <x> <y> <z> --to-cell <landcell> <x> <y> <z> (or nav points for either end)
-                   [--hint <landblock>] [--extra <m>] [--allow-drops] [--densify] [--keepout <ew>,<ns>,<navz>,<r>]...
+                   [--hint <landblock>] [--extra <m>] [--climb-clear <m>] [--allow-drops] [--densify] [--indoor-only] [--keepout <ew>,<ns>,<navz>,<r>]...
                    [--ac <dats dir>] [--format json|spec|walkto]
                                        Indoor and dungeon paths from the AC client dats (nav ends in a dungeon are
                                        located on its floors).  spec prints vtnav.py spec lines.
@@ -223,7 +223,7 @@ public partial class Cli
           nav townnet-check [--townnet <townnet.json>]
                                        Re-plan every Town Network walk with the indoor engine and compare (exit 1
                                        unless all pass)
-          nav groundtruth --legs <legs.json> [--ac <dir>]
+          nav groundtruth --legs <legs.json> [--climb-clear <m>] [--ac <dir>]
                                        Locate, plan and trace proven nav legs indoors ([{name, points: [[ew, ns,
                                        navz], ...]}]); one JSON result per leg
           nav where                    Where the NavData, overlays and server were found (JSON)
@@ -1012,6 +1012,7 @@ public partial class Cli
             ["--from-cell"] = "from-cell",
             ["--to-cell"] = "to-cell",
             ["--extra"] = "extra",
+            ["--climb-clear"] = "climb-clear",
             ["--keepout"] = "keepout",
             ["--legs"] = "legs",
             ["--step"] = "step",
@@ -1042,6 +1043,7 @@ public partial class Cli
             ["--plan-only"] = "plan-only",
             ["--stabs"] = "stabs",
             ["--allow-drops"] = "allow-drops",
+            ["--indoor-only"] = "indoor-only",
             ["--densify"] = "densify",
             ["--rebuild"] = "rebuild",
             ["--fresh"] = "fresh",

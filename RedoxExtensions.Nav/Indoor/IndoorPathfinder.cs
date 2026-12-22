@@ -432,7 +432,7 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
             t0 = clock.ElapsedMilliseconds;
             foreach (var extra in extras)
             {
-                var planner = new WalkPlanner(w, grid, extra);
+                var planner = new WalkPlanner(w, grid, extra, (float)options.ClimbClearance);
                 var entry = planner.Entry(startEnd.Cell, startEnd.P, target);
                 var exit = planner.Exit(goalEnd.Cell, goalEnd.P, target, null);
                 if (entry < 0 || exit < 0)
@@ -447,7 +447,10 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
                 if (cost[exit] < float.MaxValue)
                 {
                     var tf = clock.ElapsedMilliseconds;
-                    var walk = planner.Finish(startEnd, grid.PathTo(exit, prev), goalEnd, target);
+                    var nodes = grid.PathTo(exit, prev);
+                    var walk = planner.Finish(startEnd, nodes, goalEnd, target);
+                    if (walk.Error == null && planner.ClimbClear > 0 && grid.Climbs(nodes))
+                        walk = KeepToTheMiddle(grid, planner, entry, exit, nodes, walk, startEnd, goalEnd, target);
                     timings["finishMs"] = timings.GetValueOrDefault("finishMs") + clock.ElapsedMilliseconds - tf;
                     if (walk.Error == null)
                     {
@@ -476,7 +479,40 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
 
         var points = options.DensifyForVt ? Densify(w, result.Points) : result.Points;
         return ToResult(w, points, result, best != null ? PathStatus.Ok : PathStatus.Partial,
-            best != null ? "" : $"no clear way on the floor [{string.Join(" ", tried)}]", mode, options, startEnd, goalEnd, clock, timings, gridNodes);
+            best != null ? (best.PullError != null ? $"string pull refused ({best.PullError})" : "") : $"no clear way on the floor [{string.Join(" ", tried)}]", mode, options, startEnd, goalEnd, clock, timings, gridNodes);
+    }
+
+    /// <summary>The walk over a stair or ramp, kept off the walls and drop edges: the search again with a higher cost for
+    /// the climb zone's nodes short of the planner's climb clearance, then both grid paths string-pulled with that
+    /// clearance (<see cref="WalkPlanner.Finish"/> with climb).  The one that keeps the most clearance on the climb wins;
+    /// <paramref name="walk"/>, today's walk, stays when neither passes the check or keeps more.</summary>
+    private static Walk KeepToTheMiddle(NavGrid grid, WalkPlanner planner, int entry, int exit, List<int> nodes, Walk walk,
+        Waypoint start, Waypoint goal, PortalZone? target)
+    {
+        var best = walk;
+        grid.ClimbTarget = planner.ClimbClear;
+        try
+        {
+            var (cost, prev) = grid.Search(entry, planner.Passable, exit, out _);
+            var tries = new List<List<int>>();
+            if (cost[exit] < float.MaxValue)
+                tries.Add(grid.PathTo(exit, prev));
+            tries.Add(nodes);
+            foreach (var path in tries)
+            {
+                var candidate = planner.Finish(start, path, goal, target, climb: true);
+                var enough = MathF.Min(best.ClimbClear, planner.ClimbClear) - 0.05f;
+                if (candidate.Error == null && candidate.ClimbClear >= enough
+                    && (candidate.ClimbClear > best.ClimbClear + 1e-3f || candidate.Points.Count < best.Points.Count))
+                    best = candidate;
+            }
+        }
+        finally
+        {
+            grid.ClimbTarget = 0;
+        }
+
+        return best;
     }
 
     private static Waypoint? ResolveEnd(IndoorWorld w, CellPos p, bool isStart)
@@ -707,6 +743,7 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
             StraightDistance = World(start).FlatDistanceTo(World(goal)),
             EndDistance = corners[^1].At.FlatDistanceTo(World(goal)),
             MinClearance = walk.MinClear == float.MaxValue ? double.NaN : walk.MinClear,
+            ClimbClearance = walk.ClimbClear == float.MaxValue ? double.NaN : walk.ClimbClear,
             Cells = cells,
             Note = string.IsNullOrEmpty(note) ? timingNote : $"{note}; {timingNote}",
             ElapsedMs = clock.ElapsedMilliseconds,

@@ -246,13 +246,14 @@ public partial class Cli
         {
             ExtraClear = parsed.Get("extra") is { } e ? double.Parse(e, System.Globalization.CultureInfo.InvariantCulture) : 0.5,
             AllowDrops = parsed.Has("allow-drops"),
+            ClimbClearance = parsed.Get("climb-clear") is { } cc ? double.Parse(cc, System.Globalization.CultureInfo.InvariantCulture) : new IndoorOptions().ClimbClearance,
             DensifyForVt = parsed.Has("densify") || format == "spec",
             KeepOuts = keepOuts,
         };
 
         PathResult result;
         if (planner != null && from.IsIndoor && to.IsIndoor && from.Landblock == to.Landblock
-            && planner.IsDungeonCell(from.Landcell) && planner.IsDungeonCell(to.Landcell))
+            && (parsed.Has("indoor-only") || (planner.IsDungeonCell(from.Landcell) && planner.IsDungeonCell(to.Landcell))))
         {
             result = planner.FindPath(from, to, indoor);
         }
@@ -300,6 +301,7 @@ public partial class Cli
             ["length3D"] = J(result.Length3D, 1),
             ["endDistance"] = J(result.EndDistance, 2),
             ["minClearance"] = J(result.MinClearance, 2),
+            ["climbClearance"] = J(result.ClimbClearance, 2),
             ["cells"] = new JsonArray(result.Cells.Select(c => (JsonNode)JsonValue.Create(c.ToString("X8"))!).ToArray()),
             ["planMs"] = result.ElapsedMs,
             ["totalMs"] = clock.ElapsedMilliseconds,
@@ -349,18 +351,22 @@ public partial class Cli
         var text = source == "-" ? Console.In.ReadToEnd() : File.ReadAllText(source);
         var planner = this.RegisterIndoor(parsed) ?? throw new NavDataException("no AC client dats found: pass --ac <dir>");
         var results = new JsonArray();
+        var options = new IndoorOptions
+        {
+            ClimbClearance = parsed.Get("climb-clear") is { } cc ? double.Parse(cc, System.Globalization.CultureInfo.InvariantCulture) : new IndoorOptions().ClimbClearance,
+        };
         foreach (var leg in JsonNode.Parse(text)!.AsArray())
         {
             var name = (string)leg!["name"]!;
             var pts = leg["points"]!.AsArray().Select(p => WorldPoint.FromNav((double)p![0]!, (double)p[1]!, (double)p[2]!)).ToList();
-            results.Add(GroundTruthLeg(planner, name, pts));
+            results.Add(GroundTruthLeg(planner, name, pts, options));
         }
 
         this.WriteJson(results);
         return ExitOk;
     }
 
-    private static JsonObject GroundTruthLeg(IndoorPathfinder planner, string name, List<WorldPoint> pts)
+    private static JsonObject GroundTruthLeg(IndoorPathfinder planner, string name, List<WorldPoint> pts, IndoorOptions options)
     {
         var o = new JsonObject { ["name"] = name, ["points"] = pts.Count };
         var located = new List<CellPos?>();
@@ -424,13 +430,15 @@ public partial class Cli
         }
 
         o["traceFails"] = traceFails;
-        var r = planner.FindPath(a, b, new IndoorOptions());
+        var r = planner.FindPath(a, b, options);
         o["status"] = r.Status.ToString();
         o["note"] = r.Note;
         o["planMs"] = r.ElapsedMs;
         if (r.HasPath)
         {
             o["length"] = J(r.Length3D, 1);
+            o["plannedPoints"] = r.Corners.Count;
+            o["climbClearance"] = J(r.ClimbClearance, 2);
             o["ratio"] = proven > 0 ? J(r.Length3D / proven, 3) : null;
             double dev = 0;
             foreach (var c in r.Corners)

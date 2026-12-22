@@ -430,6 +430,67 @@ public class IndoorSelfTests
         Assert.That(up.Status, Is.EqualTo(PathStatus.Ok), up.Note);
     }
 
+    /// <summary>One cell with an L-shaped ramp: 4 m wide, east along y 0-4 from z 0 to 3, a 4 x 4 landing, then north
+    /// along x 12-16 from z 3 to 6.  Walls all round; the inside corner of the turn is (12, 4).</summary>
+    private static IndoorWorld LRamp()
+    {
+        var w = new IndoorWorld { Landblock = Lb, AgentRadius = 0.5f, StepUpLimit = 0.6f, StepDownLimit = 1.5f };
+        var c = new EnvCell { Id = A };
+        c.Floors.Add(new[] { new Vector3(0, 0, 0), new Vector3(12, 0, 3), new Vector3(12, 4, 3), new Vector3(0, 4, 0) });
+        c.Floors.Add(Quad(12, 0, 16, 4, 3));
+        c.Floors.Add(new[] { new Vector3(12, 4, 3), new Vector3(16, 4, 3), new Vector3(16, 16, 6), new Vector3(12, 16, 6) });
+        foreach (var wall in new[]
+                 {
+                     Wall(0, 0, 16, 0, 0, 10), Wall(0, 0, 0, 4, 0, 10), Wall(0, 4, 12, 4, 0, 10), Wall(12, 4, 12, 16, 0, 10),
+                     Wall(16, 0, 16, 16, 0, 10), Wall(12, 16, 16, 16, 0, 10),
+                 })
+            c.Walls.Add(wall);
+        w.Cells[A] = c;
+        w.Derive();
+        return w;
+    }
+
+    private static PathResult ClimbL(double climbClearance) =>
+        Plan(LRamp(), A, new Vector3(1.5f, 2, 0.4f), A, new Vector3(14, 15, 5.8f), new IndoorOptions { ClimbClearance = climbClearance });
+
+    /// <summary>On a climb the corners keep the configured clearance where the strip allows (a 4 m strip leaves 2 m
+    /// in its middle), not the 0.9 m the string pull settles for on flat floor.</summary>
+    [Test]
+    public void ACornerOnARampKeepsItsClearance()
+    {
+        var flat = ClimbL(0);
+        var climb = ClimbL(1.6);
+        Assert.That(flat.Status, Is.EqualTo(PathStatus.Ok), flat.Note);
+        Assert.That(climb.Status, Is.EqualTo(PathStatus.Ok), climb.Note);
+        Assert.That(double.IsNaN(flat.ClimbClearance), Is.False, "reported even when the corners ignore it");
+        Assert.That(flat.ClimbClearance, Is.LessThan(1.1), "the string pull hugs the inside corner");
+        Assert.That(climb.ClimbClearance, Is.GreaterThanOrEqualTo(1.3));
+        Assert.That(climb.ClimbClearance, Is.GreaterThan(flat.ClimbClearance + 0.3));
+        var pts = Local(climb);
+        Assert.That(pts.Min(p => Vector2.Distance(p, new Vector2(12, 4))), Is.GreaterThanOrEqualTo(1.3f), "the inside corner");
+    }
+
+    /// <summary>One point per corner: no two points of a climb closer than 0.9 m but the walk's own ends.</summary>
+    [Test]
+    public void ARampHasOnePointPerCorner()
+    {
+        var pts = Local(ClimbL(1.0));
+        for (var i = 2; i < pts.Count - 1; i++)
+            Assert.That(Vector2.Distance(pts[i - 1], pts[i]), Is.GreaterThanOrEqualTo(0.9f), $"points {i - 1} and {i}");
+        Assert.That(pts.Count, Is.LessThanOrEqualTo(7));
+    }
+
+    /// <summary>The rooms of the fixture are flat: the walk is the same with the climb clearance on or off, and reports none.</summary>
+    [Test]
+    public void AFlatWalkIsUnchangedByTheClimbClearance()
+    {
+        var w = TwoRooms();
+        var on = Plan(w, A, new Vector3(2, 2, 0), B, new Vector3(18, 8, 0), new IndoorOptions { ClimbClearance = 1.5 });
+        var off = Plan(w, A, new Vector3(2, 2, 0), B, new Vector3(18, 8, 0), new IndoorOptions { ClimbClearance = 0 });
+        Assert.That(Local(on), Is.EqualTo(Local(off)));
+        Assert.That(double.IsNaN(on.ClimbClearance), Is.True);
+    }
+
     private static float SegmentDistance(Vector2 p, Vector2 a, Vector2 b)
     {
         var ab = b - a;

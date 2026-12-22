@@ -42,6 +42,11 @@ public sealed class IndoorOptions
 {
     public double ExtraClear { get; init; } = 0.5;
     public bool AllowDrops { get; init; }
+
+    /// <summary>Where a walk climbs (stairs, ramps, and the landings and turns beside them), the clearance in metres from
+    /// walls and drop edges its corners aim for where the strip allows, else the middle of what there is.  0 walks
+    /// climbs like flat floor.</summary>
+    public double ClimbClearance { get; init; } = 1.0;
     public IReadOnlyList<KeepOut> KeepOuts { get; init; } = Array.Empty<KeepOut>();
     public IReadOnlySet<ulong> BlockedDoorways { get; init; } = new HashSet<ulong>();
     public bool DensifyForVt { get; init; }
@@ -166,6 +171,8 @@ public static class NavRouter
             StraightDistance = corners[0].At.FlatDistanceTo(corners[^1].At),
             MinClearance = double.IsNaN(first.MinClearance) ? second.MinClearance
                 : double.IsNaN(second.MinClearance) ? first.MinClearance : Math.Min(first.MinClearance, second.MinClearance),
+            ClimbClearance = double.IsNaN(first.ClimbClearance) ? second.ClimbClearance
+                : double.IsNaN(second.ClimbClearance) ? first.ClimbClearance : Math.Min(first.ClimbClearance, second.ClimbClearance),
             LegsBent = first.LegsBent + second.LegsBent,
             Cells = first.Cells.Concat(second.Cells).ToList(),
             Note = "stitched through a building doorway",
