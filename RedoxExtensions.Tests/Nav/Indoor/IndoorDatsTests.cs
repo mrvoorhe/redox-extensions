@@ -61,6 +61,20 @@ public class IndoorDatsTests
         Assert.That(back.Length3D, Is.InRange(48.0, 80.0));
     }
 
+    /// <summary>Every arrival in the Facility Hub is on a platform over a ramp that another, unconnected stair
+    /// (8A020306/0307) shares its space with; and the level 12 m below is down stairs, not through the open floor.</summary>
+    [TestCase(0x8A0201C2u, 60, -60, 0)]
+    [TestCase(0x8A020112u, 50, -40, -12)]
+    public void TheFacilityHubArrivalIsLeft(uint cell, double x, double y, double z)
+    {
+        var pf = Pathfinder();
+        var arrival = new CellPos(0x8A020212, 58.64, -89.92, 6.01);
+        var r = pf.FindPath(arrival, new CellPos(cell, x, y, z), new IndoorOptions());
+        Assert.That(r.Status, Is.EqualTo(PathStatus.Ok), r.Note);
+        var back = pf.FindPath(new CellPos(cell, x, y, z), arrival, new IndoorOptions());
+        Assert.That(back.Status, Is.EqualTo(PathStatus.Ok), back.Note);
+    }
+
     [Test]
     public void TheHallsAreADungeonAndTheirCellsAreLocated()
     {

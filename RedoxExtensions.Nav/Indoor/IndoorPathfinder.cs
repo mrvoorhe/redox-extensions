@@ -390,7 +390,8 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
         }
 
         var t0 = clock.ElapsedMilliseconds;
-        var route = CellRoute(w, startEnd.Cell, startEnd.P, goalEnd.Cell, goalEnd.P, options, out var reached);
+        var route = CellRoute(w, startEnd.Cell, startEnd.P, goalEnd.Cell, goalEnd.P, options, true, out var reached)
+                    ?? CellRoute(w, startEnd.Cell, startEnd.P, goalEnd.Cell, goalEnd.P, options, false, out reached);
         timings["corridorMs"] = clock.ElapsedMilliseconds - t0;
         if (route == null)
             return Fail(PathStatus.NoPath, $"no cell route ({reached} cells reachable)", clock);
@@ -495,8 +496,10 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
     }
 
     /// <summary>The coarse corridor: A* over cells, through doorways that are wide enough, not blocked and not a
-    /// ledge (unless drops are allowed, then downhill only).  State: (cell, the doorway it was entered by).</summary>
-    private static List<uint>? CellRoute(IndoorWorld w, uint from, Vector3 a, uint to, Vector3 b, IndoorOptions options, out int reached)
+    /// ledge (unless drops are allowed, then downhill only).  With <paramref name="mindAir"/>, the floor heights of the
+    /// last cell stood in are kept while crossing floorless ones, so the way out of them is no ledge either.  State:
+    /// (cell, the doorway it was entered by).</summary>
+    private static List<uint>? CellRoute(IndoorWorld w, uint from, Vector3 a, uint to, Vector3 b, IndoorOptions options, bool mindAir, out int reached)
     {
         reached = 0;
         if (from == to)
@@ -506,6 +509,7 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
         var prev = new Dictionary<(uint, int), (uint, int)>();
         var pq = new PriorityQueue<(uint Cell, int Door), float>();
         var seenCells = new HashSet<uint>();
+        var feet = new Dictionary<(uint, int), (float Low, float High)>(); // in a floorless cell: the floors last stood on
         cost[(from, -1)] = 0;
         pq.Enqueue((from, -1), Vector3.Distance(a, b));
         (uint, int)? done = null;
@@ -537,6 +541,17 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
                         continue;
                 }
 
+                // The floors of the cell being left, or, in the air, of the last one stood in.
+                (float Low, float High)? stood = w.Bounds.TryGetValue(s.Cell, out var left) ? (left.ZMin, left.ZMax)
+                    : feet.TryGetValue(s, out var kept) ? kept : null;
+                // Out of the air onto a cell whose every floor is more than a step below (or above) all of those.
+                if (w.Cells[s.Cell].Floors.Count == 0 && stood is { } air && w.Bounds.TryGetValue(next, out var land)
+                    && (air.Low - land.ZMax > w.StepDownLimit || land.ZMin - air.High > w.StepUpLimit))
+                {
+                    if (!options.AllowDrops || land.ZMax > air.High || air.Low - land.ZMax > MaxDrop)
+                        continue;
+                }
+
                 var step = Vector3.Distance(here, d.Center) + (d.Width < 1.5f ? NarrowPenalty : 0);
                 var ns = (next, d.Index);
                 var nc = g + step;
@@ -544,6 +559,10 @@ public sealed class IndoorPathfinder : IIndoorPlanner, IDisposable
                     continue;
                 cost[ns] = nc;
                 prev[ns] = s;
+                if (mindAir && w.Cells[next].Floors.Count == 0 && stood is { } last)
+                    feet[ns] = last;
+                else
+                    feet.Remove(ns);
                 pq.Enqueue(ns, nc + Vector3.Distance(d.Center, b));
             }
         }
