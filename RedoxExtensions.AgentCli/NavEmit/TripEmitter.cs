@@ -6,17 +6,22 @@ using RedoxExtensions.Nav;
 
 namespace RedoxExtensions.AgentCli.NavEmit;
 
+/// <summary>A walk between two cells of a dungeon or building (<c>NavRouter.FindPath</c>).</summary>
+internal delegate PathResult IndoorRoute(CellPos from, CellPos to, PathOptions options, IndoorOptions indoor);
+
 internal sealed class TripEmitter
 {
     private const double MaxIgnoredGapM = 3.0;
 
     private readonly IMeshProbe _probe;
     private readonly Func<string, WorldPoint?>? _place;
+    private readonly IndoorRoute? _indoor;
 
-    public TripEmitter(IMeshProbe probe, Func<string, WorldPoint?>? place = null)
+    public TripEmitter(IMeshProbe probe, Func<string, WorldPoint?>? place = null, IndoorRoute? indoor = null)
     {
         _probe = probe;
         _place = place;
+        _indoor = indoor;
     }
 
     public EmitResult Emit(NavEmitRequest request)
@@ -26,11 +31,17 @@ internal sealed class TripEmitter
         var shaperOptions = o.Shaper;
         var nav = NewNav(result, request.Type);
 
+        // The cells of points given as cell:, so an indoor leg knows which cell it starts in.
+        var cells = new Dictionary<WorldPoint, CellPos>();
+
         WorldPoint Resolve(string text, string what)
         {
             try
             {
-                return PointSpec.Parse(text, _place).At;
+                var parsed = PointSpec.Parse(text, _place);
+                if (parsed.Cell is { } cell)
+                    cells[parsed.At] = cell;
+                return parsed.At;
             }
             catch (PointSpecException e)
             {
@@ -151,6 +162,20 @@ internal sealed class TripEmitter
                     Walk(leg, info, from, stops, null, tightHead, 0);
                     tightHead = 0;
                     current = stops[^1];
+                    break;
+                }
+                case "indoor":
+                {
+                    var from = leg.From.Length > 0 ? Resolve(leg.From, $"leg {leg.Index} from") : Need(current, leg);
+                    var to = Resolve(leg.To, $"leg {leg.Index} to");
+                    CellPos CellOf(WorldPoint p) => cells.TryGetValue(p, out var c) ? c : p.ToOutdoorCell();
+                    var path = Indoor(leg, info, CellOf(from), CellOf(to), MakeOptions(null)(PortalPolicy.Avoid, 0));
+                    AppendIndoor(nav, path, leg.StandoffM, shaperOptions);
+                    current = to;
+                    var end = nav.Nodes.LastOrDefault(n => n.IsPoint);
+                    if (leg.StandoffM > 0 && end != null)
+                        current = end.At;
+                    tightHead = 0;
                     break;
                 }
                 case "proven":
@@ -398,6 +423,91 @@ internal sealed class TripEmitter
                 nav.Nodes.Add(node);
             }
         }
+    }
+
+    private PathResult Indoor(LegSpec leg, LegInfo info, CellPos from, CellPos to, PathOptions options)
+    {
+        var where = $"leg {leg.Index}: indoor walk from {from.Landcell:X8} to {to.Landcell:X8}";
+        if (_indoor == null)
+            throw new RequestException($"{where}: no indoor planner here");
+        var path = _indoor(from, to, options, new IndoorOptions { DensifyForVt = true, RememberedDoors = leg.Doors });
+        // Never a straight line: unlike a walk leg's partial path, a failed indoor plan can't be accepted.
+        if (path.Status != PathStatus.Ok || path.Corners.Count == 0)
+            throw new RequestException($"{where} failed: {path.Status} {path.Note}".TrimEnd());
+        info.Mode = path.Mode;
+        info.LenM = path.Length2D;
+        info.StraightM = path.StraightDistance;
+        return path;
+    }
+
+    /// <summary>The indoor planner's corners as they are (already spaced for VT), a remembered door as a door step, and
+    /// the outdoor stretches of a walk through a building doorway shaped as mesh walks.</summary>
+    private void AppendIndoor(EmitNav nav, PathResult path, double standoff, ShaperOptions options)
+    {
+        var corners = TrimEnd(path.Corners, standoff);
+        for (var i = 0; i < corners.Count;)
+        {
+            var indoors = Cells.IsIndoor(corners[i].Landcell);
+            var j = i + 1;
+            while (j < corners.Count && Cells.IsIndoor(corners[j].Landcell) == indoors)
+                j++;
+            if (!indoors)
+            {
+                AppendLeg(nav, new PathResult { Status = PathStatus.Ok, Corners = corners.Skip(i).Take(j - i).ToList() }, null, options, null, 0, 0);
+                i = j;
+                continue;
+            }
+
+            for (; i < j; i++)
+            {
+                var c = corners[i];
+                var last = nav.Nodes.LastOrDefault();
+                if (last is not { IsPoint: true } || Geo.Flat(last.At, c.At) >= options.DuplicateM)
+                {
+                    var node = new EmitNode
+                    {
+                        T = "point", At = c.At, Cell = c.Landcell, Src = "indoor",
+                        LocalX = c.At.X - (c.Landcell >> 24) * WorldPoint.LandblockMeters,
+                        LocalY = c.At.Y - ((c.Landcell >> 16) & 0xFF) * WorldPoint.LandblockMeters,
+                    };
+                    nav.Nodes.Add(node);
+                }
+
+                if (c.Kind == CornerKind.Door)
+                {
+                    nav.Nodes.Add(new EmitNode { T = "chat", Text = "/ub usel Door" });
+                    nav.Nodes.Add(new EmitNode { T = "pause", Ms = 800 });
+                }
+            }
+        }
+    }
+
+    /// <summary>The walk cut <paramref name="meters"/> short of its end (before a portal: VT uses it from there).</summary>
+    private static IReadOnlyList<PathCorner> TrimEnd(IReadOnlyList<PathCorner> corners, double meters)
+    {
+        if (meters <= 0)
+            return corners;
+        var kept = corners.ToList();
+        while (kept.Count > 1)
+        {
+            var a = kept[^2];
+            var b = kept[^1];
+            var length = Geo.Flat(a.At, b.At);
+            if (length > meters)
+            {
+                var t = (length - meters) / length;
+                kept[^1] = b with { At = Geo.Lerp(a.At, b.At, t), Landcell = t < 0.5 ? a.Landcell : b.Landcell, Kind = CornerKind.Turn };
+                return kept;
+            }
+
+            meters -= length;
+            // A door passed this close to the end still has to be opened.
+            if (b.Kind == CornerKind.Door)
+                return kept;
+            kept.RemoveAt(kept.Count - 1);
+        }
+
+        return kept;
     }
 
     private void FinalizeNodes(EmitNav nav, int navIndex, ShaperOptions options, EmitResult result)

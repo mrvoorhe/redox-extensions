@@ -47,7 +47,8 @@ other ways, each with its own steps), `excluded` (`name`, `id`, `reason`: links 
 `warnings`; with no way, `reason` and empty `steps`.
 
 A step is `walk` (`to`, `walkMeters`, `seconds`) or a teleport: `portal`, `recall`, `gem`, `npc`, with `id`, `name`,
-`at` and `walkMeters` (the walk to it; not for gems and recalls), `land`, `seconds` (that walk included), `layer`,
+`at`, `atSrc` (how well `at` is known: `exact`, `map` = map coordinates, about 1 m, or `cell` = only its cell, so `at`
+is a spot stood in it) and `walkMeters` (the walk to it; not for gems and recalls), `land`, `seconds` (that walk included), `layer`,
 `notes`.  A position is `cell`, `x`, `y`, `z`, `ew`, `ns`, `indoor`; in a dungeon `ew`/`ns` are the landblock's.
 `estimated` = a walk's length is a guess (no dats, or the planning budget ran out).
 

@@ -1,8 +1,10 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
+using RedoxExtensions.Nav;
 
 namespace RedoxExtensions.AgentCli.NavEmit;
 
@@ -31,6 +33,8 @@ internal sealed record LegSpec(int Index, string Kind)
     public string Item { get; init; } = "";
     public string Text { get; init; } = "";
     public int Ms { get; init; }
+    /// <summary>Indoor legs: doorways with a door (<c>DoorwayRef.KeyOf</c> to the door's name).</summary>
+    public IReadOnlyDictionary<ulong, string> Doors { get; init; } = new Dictionary<ulong, string>();
 }
 
 internal sealed record AvoidSpec(string At, double RadiusM, string Why);
@@ -94,7 +98,7 @@ internal sealed class NavEmitRequest
 
         if (legs.Count == 0)
             throw new RequestException("request has no legs");
-        if (start.Length == 0 && legs[0].Kind == "walk" && legs[0].From.Length == 0)
+        if (start.Length == 0 && legs[0].Kind is "walk" or "indoor" && legs[0].From.Length == 0)
             throw new RequestException("request has no start point");
 
         var avoid = new List<AvoidSpec>();
@@ -134,6 +138,8 @@ internal sealed class NavEmitRequest
         {
             case "walk":
                 return leg0 with { To = Need("to") };
+            case "indoor":
+                return leg0 with { To = Need("to"), StandoffM = (double?)leg["standoff_m"] ?? 0, Doors = ParseDoors(i, leg) };
             case "proven":
             case "manual":
             {
@@ -170,10 +176,26 @@ internal sealed class NavEmitRequest
             case "pause":
                 return leg0 with { Ms = (int?)leg["ms"] is > 0 and var ms ? ms : throw new RequestException($"leg {i}: pause leg needs a positive 'ms'") };
             case "plan":
-                throw new RequestException($"leg {i}: kind 'plan' is not supported yet (needs the trip planner, Plan-TripPlanner.md); write the legs out by hand");
+                throw new RequestException($"leg {i}: rectl nav emit takes no 'plan' legs; 'navgen.py plan --expand <request>' replaces them with the planned legs");
             default:
-                throw new RequestException($"leg {i}: kind '{kind}' is not supported yet (indoor legs wait for the indoor planner; use a proven or manual leg)");
+                throw new RequestException($"leg {i}: kind '{kind}' is not supported");
         }
+    }
+
+    /// <summary><c>"doors": [{"doorway": ["01F80101", "01F80102"], "name": "Door"}]</c>, the form of doors.jsonl.</summary>
+    private static Dictionary<ulong, string> ParseDoors(int i, JsonObject leg)
+    {
+        var doors = new Dictionary<ulong, string>();
+        foreach (var d in leg["doors"] as JsonArray ?? new JsonArray())
+        {
+            if (d is not JsonObject o || o["doorway"] is not JsonArray { Count: 2 } pair
+                || !uint.TryParse((string?)pair[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var a)
+                || !uint.TryParse((string?)pair[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+                throw new RequestException($"leg {i}: a door is {{\"doorway\": [\"<cell>\", \"<cell>\"], \"name\": \"Door\"}}");
+            doors[DoorwayRef.KeyOf(a, b)] = (string?)o["name"] ?? "Door";
+        }
+
+        return doors;
     }
 
     private static EmitOptions ParseOptions(JsonObject? o)

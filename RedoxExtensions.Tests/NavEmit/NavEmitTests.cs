@@ -447,9 +447,9 @@ public class TripEmitterTests
         var unknown = Assert.Throws<RequestException>(() => Request($$"""{"start":"{{start}}","legs":[{"kind":"walk","to":"{{start}}"},{"kind":"swim"}]}"""))!;
         Assert.That(unknown.Message, Does.Contain("leg 1").And.Contain("swim"));
         var plan = Assert.Throws<RequestException>(() => Request($$"""{"start":"{{start}}","legs":[{"kind":"plan","to":"place:Arwic"}]}"""))!;
-        Assert.That(plan.Message, Does.Contain("leg 0").And.Contain("not supported").And.Contain("trip planner"));
-        var indoor = Assert.Throws<RequestException>(() => Request($$"""{"start":"{{start}}","legs":[{"kind":"indoor","to":"{{start}}"}]}"""))!;
-        Assert.That(indoor.Message, Does.Contain("not supported").And.Contain("proven or manual"));
+        Assert.That(plan.Message, Does.Contain("leg 0").And.Contain("plan --expand"));
+        var indoor = Assert.Throws<RequestException>(() => Request($$"""{"start":"{{start}}","legs":[{"kind":"indoor"}]}"""))!;
+        Assert.That(indoor.Message, Does.Contain("leg 0").And.Contain("'to'"));
         var incomplete = Assert.Throws<RequestException>(() => Request($$"""{"start":"{{start}}","legs":[{"kind":"portal"}]}"""))!;
         Assert.That(incomplete.Message, Does.Contain("leg 0").And.Contain("name"));
     }

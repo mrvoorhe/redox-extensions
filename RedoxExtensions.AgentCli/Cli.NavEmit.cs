@@ -45,7 +45,12 @@ public partial class Cli
         var accept = (parsed.Get("accept") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
         using var data = this.NavOpen(parsed, out var location, noLearned: true);
         var probe = new NavWorldProbe(data, data.CreatePlanner());
-        var emitter = new TripEmitter(probe);
+        var mesh = data.CreatePlanner();
+        var emitter = new TripEmitter(probe, indoor: (from, to, options, indoor) =>
+        {
+            this.RegisterIndoor(parsed);
+            return NavRouter.FindPath(data, mesh, from, to, options, indoor);
+        });
         var worst = ExitOk;
 
         JsonObject One(JsonNode node, string text)

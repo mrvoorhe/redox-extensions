@@ -309,6 +309,8 @@ public partial class Cli
                 {
                     step["at"] = TripPosJson(walker.Resolve(at));
                     step["guid"] = link.Guid;
+                    // How well the spot is known: a position, a map point (about 1 m), or only its cell (stood in).
+                    step["atSrc"] = at.At == null ? "cell" : at.At.Value.HasZ ? "exact" : "map";
                     step["walkMeters"] = J(s.WalkMeters, 1);
                 }
 
