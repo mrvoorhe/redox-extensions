@@ -17,7 +17,7 @@ shapes, file locations, settings and the Observer's command line.
 * Bridge request `worldrec` with `"action": "status"|"on"|"off"` (`on`/`off` need write mode).  CLI:
   `rectl -c <char> worldrec [status|on|off]`.  The status also says `mobs: on, N this session`.
 * `/re worldrec mobs [status|on|off]` - monster recording (`mob` records) only: its own status (on/off, `mobsNear`,
-  records and distinct names this session, pending 2 s re-reads, last write), or turn it on or off on every client
+  records and distinct names this session, pending 2 s re-reads, last write, time spent on the game thread), or turn it on or off on every client
   (writes `Global.json` `mobs`).  Off flushes what is pending; `sight` lines go on.  Bridge `worldrec` actions
   `mobs-status`, `mobs-on`, `mobs-off` (on/off need write mode).  CLI: `rectl -c <char> worldrec mobs [status|on|off]`.
 * Queries on the published spawn spots, offline: `rectl mobs <command>` (see the mono repo's
@@ -175,8 +175,8 @@ counts it as unknown; version 1 records are unchanged.
 * Imported seed data (`meta-tools/mobspawns.py import-survey`, file `<date>.mobsurvey-<hash>.jsonl`) has
   `"source": "mobsurvey"` and no `wcid`, `level`, `species` or `still`.
 
-The Observer groups `mob` sightings into spawn spots and publishes `navdata/overlay/<server>/monsters/spawns.observed.json`
-(schema `redox-navoverlay/monster-spawns/1`); spot ids are kept in `navdata/learned/<server>/mobspots.anchors.json`.
+The Observer groups `mob` sightings into spawn spots, updating only what is new, and publishes one file per landblock,
+`navdata/overlay/<server>/monsters/spawns/<landblock>.observed.json` (schema `redox-navoverlay/monster-spawns/1`); spot ids are kept in `navdata/learned/<server>/mobspots.anchors.json`.
 Design: the mono repo's `docs/design/MonsterRecorder.md`.
 
 ## Observer command line
@@ -197,7 +197,8 @@ Design: the mono repo's `docs/design/MonsterRecorder.md`.
 
 Options (all commands): `--spool <dir>`, `--mono-root <dir>`, `--db <file>`, `--server <name>`.
 Test knobs (`run`): `--idle-minutes <n>` (default 15), `--client-process <name>` (default `acclient`),
-`--debounce-ms <n>` (default 5000), `--min-analysis-seconds <n>` (default 1800: the least time between two analysis
+`--debounce-ms <n>` (default 5000; steady data is analysed after 1 minute at most), `--ingest-gap-ms <n>` (default 2000:
+the least time between two reads of the spool), `--min-analysis-seconds <n>` (default 1800: the least time between two analysis
 passes, since each one re-reads the whole database; the first pass, the final one at idle exit and the ones asked for
 with `refresh` are not held back), `--poll-seconds <n>` (default 30).  `--mutex-name <name>` (default
 `Global\RedoxWorldObserver`) applies to every command; the stop event is `<mutex-name>.Stop`.

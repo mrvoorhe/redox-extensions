@@ -45,6 +45,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
     private readonly ObserverLauncher _launcher;
     private readonly List<string> _outbox = new();
     private readonly Timer _timer;
+    private readonly GameThreadCost _mobCost = new();
 
     private bool _outboxStartsSession;
     private WorldRecorderSettings _settings = new();
@@ -178,6 +179,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             Warning = settings.Warning,
             Mobs = settings.Mobs,
             MobsNear = settings.MobsNear,
+            MobCost = this._mobCost,
         };
 
         lock (this._lock)
@@ -361,6 +363,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
 
         REPlugin.Instance.Dispatch.LegacyGameThread.QueueAction(new Dispatching.Legacy.DispatchedActionDelegate(() =>
         {
+            var started = Stopwatch.GetTimestamp();
             try
             {
                 foreach (var id in due)
@@ -380,6 +383,7 @@ public class WorldRecorder : IWorldRecControl, IDisposable
             }
             finally
             {
+                this._mobCost.Add(started, Stopwatch.GetTimestamp());
                 Interlocked.Exchange(ref this._mobReadPending, 0);
             }
         }));
@@ -415,9 +419,11 @@ public class WorldRecorder : IWorldRecControl, IDisposable
                         return;
                 }
 
+                var started = Stopwatch.GetTimestamp();
                 var mob = ReadMob(wo);
                 lock (this._lock)
                     this._core.OnMobCreate(mob);
+                this._mobCost.Add(started, Stopwatch.GetTimestamp());
                 return;
             }
 

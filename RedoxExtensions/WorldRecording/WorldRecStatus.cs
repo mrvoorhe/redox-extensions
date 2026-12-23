@@ -20,6 +20,9 @@ public sealed class WorldRecStatus
     public int MobNames { get; set; }
     public int MobsPending { get; set; }
     public DateTime? LastMobWriteUtc { get; set; }
+
+    /// <summary>What reading monsters cost the game thread; null when not measured.</summary>
+    public GameThreadCost MobCost { get; set; }
     public DateTime? LastWriteUtc { get; set; }
     public bool ObserverRunning { get; set; }
     public bool MonoRootSet { get; set; }
@@ -68,6 +71,9 @@ public sealed class WorldRecStatus
         ["names"] = this.MobNames,
         ["pending"] = this.MobsPending,
         ["lastWrite"] = this.LastMobWriteUtc.HasValue ? WorldRecordJson.Iso(this.LastMobWriteUtc.Value) : null,
+        ["gameThreadMs"] = this.MobCost == null ? null : (object)Math.Round(this.MobCost.TotalMs, 1),
+        ["gameThreadCalls"] = this.MobCost == null ? null : (object)this.MobCost.Calls,
+        ["gameThreadWorstMs"] = this.MobCost == null ? null : (object)Math.Round(this.MobCost.WorstMs, 2),
     };
 
     /// <summary>The one status line about monsters.</summary>
@@ -84,6 +90,8 @@ public sealed class WorldRecStatus
             "  this session : " + this.MobRecords + " mob records, " + this.MobNames + " distinct names" + (this.MobsPending > 0 ? ", " + this.MobsPending + " waiting for their second read" : string.Empty),
             "  last mob write : " + (this.LastMobWriteUtc.HasValue ? this.LastMobWriteUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : "never"),
         };
+        if (this.MobCost != null)
+            lines.Add("  game thread time : " + this.MobCost.Text());
         if (this.MobsNear > 0)
             lines.Add("  only within " + this.MobsNear.ToString("0.#", CultureInfo.InvariantCulture) + " m of the player (mobsNear)");
         return lines;
