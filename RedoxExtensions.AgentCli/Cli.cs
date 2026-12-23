@@ -135,7 +135,7 @@ public partial class Cli
                                        timeout 600000).  Use it before reading what clients just saw.  JSON out;
                                        exit 1 if no Observer runs, it is too old, or no answer in time.
           mobs where|density|near|along|avoid|missed|names|stats ...
-                                       Monster spawn spots (navdata/overlay/<server>/monsters/spawns.observed.json):
+                                       Monster spawn spots (navdata/overlay/<server>/monsters/spawns/):
                                        where a monster was seen, where most of it is, what a route or meta passes.
                                        Offline (near --char <Char> asks that client for the position).  JSON out.
                                        'rectl mobs help' lists the commands and options.  Docs: the mono repo's

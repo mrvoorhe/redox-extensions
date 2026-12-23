@@ -37,6 +37,101 @@ public class MonsterSpawnsTests
         AssertSame(JsonNode.Parse(expectedJson), actual, "$");
     }
 
+    /// <summary>The single-file fixture split into <c>monsters/spawns/&lt;landblock&gt;.observed.json</c> under a new
+    /// server dir, each with the <c>generated</c> of the fixture but the first, which is older.</summary>
+    private static string SplitFixture()
+    {
+        var doc = JsonNode.Parse(File.ReadAllText(Path.Combine(Dir, "spawns.observed.json")))!.AsObject();
+        var server = Directory.CreateTempSubdirectory("mobspawns-").FullName;
+        var folder = Path.Combine(server, "monsters", "spawns");
+        Directory.CreateDirectory(folder);
+        var groups = doc["spots"]!.AsArray().GroupBy(s => s!["at"]!["cell"]!.GetValue<string>()[..4].ToLowerInvariant())
+            .OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        Assert.That(groups.Count, Is.GreaterThan(1));
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var file = new JsonObject
+            {
+                ["schema"] = doc["schema"]!.DeepClone(),
+                ["landblock"] = groups[i].Key,
+                ["generated"] = i == 0 ? "2000-01-01T00:00:00Z" : doc["generated"]!.GetValue<string>(),
+                ["spots"] = new JsonArray(groups[i].Reverse().Select(s => s!.DeepClone()).ToArray()),
+            };
+            File.WriteAllText(Path.Combine(folder, $"{groups[i].Key}.observed.json"), file.ToJsonString());
+        }
+
+        return server;
+    }
+
+    [TestCaseSource(nameof(Cases))]
+    public void SharedCaseFromLandblockFiles(string[] args, string expectedJson)
+    {
+        var server = SplitFixture();
+        try
+        {
+            var file = MonsterSpawns.Load(MonsterSpawns.SpawnsPath(server));
+            var actual = MonsterSpawns.Query(file, MonsterSpawns.ParseArgs(args), a => new[] { Path.Combine(Dir, a) });
+            AssertSame(JsonNode.Parse(expectedJson), actual, "$");
+        }
+        finally
+        {
+            Directory.Delete(server, true);
+        }
+    }
+
+    [Test]
+    public void FolderWinsOverTheOldFileAndAnEmptyFolderFallsBack()
+    {
+        var server = SplitFixture();
+        try
+        {
+            var monsters = Path.Combine(server, "monsters");
+            var folder = Path.Combine(monsters, "spawns");
+            var old = Path.Combine(monsters, "spawns.observed.json");
+            File.WriteAllText(old, "{\"spots\":[]}");
+            Assert.That(MonsterSpawns.SpawnsPath(server), Is.EqualTo(folder));
+            Assert.That(MonsterSpawns.Load(folder).Spots.Select(s => s.Id), Is.Ordered.Using((IComparer<string>)StringComparer.Ordinal));
+
+            foreach (var f in Directory.GetFiles(folder)) File.Delete(f);
+            Assert.That(MonsterSpawns.SpawnsPath(server), Is.EqualTo(old));
+            Assert.That(MonsterSpawns.Load(old).Spots, Is.Empty);
+
+            var error = new StringWriter();
+            Assert.That(MonsterSpawns.Run(new[] { "stats", "--file", folder }, new StringWriter(), error, _ => null), Is.EqualTo(1));
+            Assert.That(error.ToString(), Does.Contain("no spawn spots at"));
+        }
+        finally
+        {
+            Directory.Delete(server, true);
+        }
+    }
+
+    [Test]
+    public void RunReadsTheDefaultFolderOfAMonoRootAndNamesABadFile()
+    {
+        var server = SplitFixture();
+        var root = Directory.CreateTempSubdirectory("mobroot-").FullName;
+        try
+        {
+            var overlay = Path.Combine(root, "navdata", "overlay", "ilt");
+            Directory.CreateDirectory(Path.GetDirectoryName(overlay)!);
+            Directory.Move(server, overlay);
+            var output = new StringWriter();
+            var error = new StringWriter();
+            Assert.That(MonsterSpawns.Run(new[] { "stats", "--mono-root", root }, output, error, _ => null), Is.EqualTo(0), error.ToString());
+            Assert.That(JsonNode.Parse(output.ToString())!["spots"]!.GetValue<int>(), Is.EqualTo(8));
+
+            File.WriteAllText(Path.Combine(overlay, "monsters", "spawns", "ffff.observed.json"), "{");
+            Assert.That(MonsterSpawns.Run(new[] { "stats", "--mono-root", root }, new StringWriter(), error, _ => null), Is.EqualTo(1));
+            Assert.That(error.ToString(), Does.Contain("ffff.observed.json"));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+            if (Directory.Exists(server)) Directory.Delete(server, true);
+        }
+    }
+
     [Test]
     public void RunPrintsJsonAndUsesTheGivenFile()
     {

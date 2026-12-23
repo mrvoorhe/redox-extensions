@@ -6,14 +6,20 @@ using System.Text.RegularExpressions;
 namespace RedoxExtensions.Nav;
 
 /// <summary>
-/// Queries on the monster spawn spots (<c>navdata/overlay/&lt;server&gt;/monsters/spawns.observed.json</c>, the mono repo's
-/// docs/design/MonsterRecorder.md §7).  One set of semantics for <c>rectl mobs</c> and <c>observer mobs</c>; the
+/// Queries on the monster spawn spots (the mono repo's docs/design/MonsterRecorder.md §7).  They are one file per
+/// landblock, <c>navdata/overlay/&lt;server&gt;/monsters/spawns/&lt;4 hex&gt;.observed.json</c>; without that folder, the old
+/// single file <c>monsters/spawns.observed.json</c>.  One set of semantics for <c>rectl mobs</c> and <c>observer mobs</c>; the
 /// reference implementation is the mono repo's <c>meta-tools/mobspawns.py</c>, and both run the shared fixture cases in
 /// <c>RedoxExtensions.Tests/Fixtures/MonsterSpawns</c>.
 /// </summary>
 public static class MonsterSpawns
 {
+    /// <summary>The folder of per-landblock files, under a server's overlay dir.</summary>
+    public const string RelativeDir = "monsters/spawns";
+
+    /// <summary>The old single file, read when <see cref="RelativeDir"/> holds no files.</summary>
     public const string RelativePath = "monsters/spawns.observed.json";
+
     public const double MetersPerNav = 240.0;
 
     /// <summary>Indoors a route segment passes a spot only within this height difference (another floor otherwise).</summary>
@@ -29,7 +35,7 @@ public static class MonsterSpawns
         mobs names [--regex <re>]                        every monster name: spots, sightings, levels, species
         mobs stats                                       totals
         options: --min-count N --since YYYY-MM-DD --hours night|day|<a>-<b> --include-moving --indoor|--outdoor
-                 --landblock <hex> --file <spawns.observed.json> --mono-root <dir> --server <name>
+                 --landblock <hex> --file <file|folder> --mono-root <dir> --server <name>
         Game hours run 0-16 (an AC day has 16 hours); night = 12-4, day = 4-12.  Names match as a case-insensitive regex.
         """;
 
@@ -71,8 +77,32 @@ public static class MonsterSpawns
         return new SpawnFile(Str(doc["generated"]), spots);
     }
 
-    public static SpawnFile Load(string path) =>
-        Parse(JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new NavDataException($"{path}: not a JSON object"));
+    /// <summary>The per-landblock files of a folder, by file name; none if there is no such folder.</summary>
+    public static IReadOnlyList<string> SpawnFiles(string dir) =>
+        Directory.Exists(dir)
+            ? Directory.GetFiles(dir, "*.observed.json").OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal).ToList()
+            : new List<string>();
+
+    /// <summary>One spawn file, or a folder of them merged: spots by id, <c>generated</c> the newest of the files.</summary>
+    public static SpawnFile Load(string path)
+    {
+        if (!Directory.Exists(path)) return LoadFile(path);
+        var files = SpawnFiles(path).Select(LoadFile).ToList();
+        return new SpawnFile(files.Select(f => f.Generated).Max(StringComparer.Ordinal),
+            files.SelectMany(f => f.Spots).OrderBy(s => s.Id, StringComparer.Ordinal).ToList());
+    }
+
+    private static SpawnFile LoadFile(string path)
+    {
+        try
+        {
+            return Parse(JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new NavDataException($"{path}: not a JSON object"));
+        }
+        catch (JsonException e)
+        {
+            throw new NavDataException($"{path}: {e.Message}");
+        }
+    }
 
     private static string? Str(JsonNode? n) => n is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
 
@@ -622,9 +652,17 @@ public static class MonsterSpawns
         return best;
     }
 
-    /// <summary>The spawn file of a server: <c>&lt;mono&gt;/navdata/overlay/&lt;server&gt;/monsters/spawns.observed.json</c>.</summary>
+    /// <summary>Where a server's spots are: the folder <see cref="RelativeDir"/> if it holds any files, else the old
+    /// file <see cref="RelativePath"/> (which may not exist).</summary>
+    public static string SpawnsPath(string serverDir)
+    {
+        var dir = Path.Combine(serverDir, "monsters", "spawns");
+        return SpawnFiles(dir).Count > 0 ? dir : Path.Combine(serverDir, "monsters", "spawns.observed.json");
+    }
+
+    /// <summary><see cref="SpawnsPath"/> of <c>&lt;mono&gt;/navdata/overlay/&lt;server&gt;</c>.</summary>
     public static string DefaultPath(string monoRoot, string server) =>
-        Path.Combine(monoRoot, "navdata", "overlay", server, "monsters", "spawns.observed.json");
+        SpawnsPath(Path.Combine(monoRoot, "navdata", "overlay", server));
 
     /// <summary>Parses, finds the file and the routes and runs one query; writes JSON to <paramref name="output"/>.
     /// <paramref name="file"/> overrides the file (observer mobs passes the one it builds from the database).
@@ -662,7 +700,8 @@ public static class MonsterSpawns
                     path = DefaultPath(monoRoot, server);
                 }
 
-                if (!File.Exists(path)) throw new NavDataException($"no spawn file at {path} (the Observer writes it once monsters were recorded)");
+                if (!File.Exists(path) && SpawnFiles(path).Count == 0)
+                    throw new NavDataException($"no spawn spots at {path} (the Observer writes them once monsters were recorded)");
                 spawns = Load(path);
             }
 
