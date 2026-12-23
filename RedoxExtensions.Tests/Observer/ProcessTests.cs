@@ -199,7 +199,7 @@ public class ProcessTests
             Analysis = new Recorder(calls, () => { if (calls.Count == 1) Spool.Append(spool, Spool.Sight(2, "Wexley") + "\n"); }),
         };
         var o = ObserverOptions.Parse(Args("run", "--idle-minutes", "0.03", "--client-process", NoSuchClient,
-            "--poll-seconds", "0.1", "--debounce-ms", "50", "--min-analysis-seconds", minSeconds));
+            "--poll-seconds", "0.1", "--debounce-ms", "50", "--ingest-gap-ms", "50", "--min-analysis-seconds", minSeconds));
         Assert.That(ObserverCommands.Run(o, services), Is.EqualTo(0));
         Assert.That(calls, Is.EqualTo(expected));
     }
