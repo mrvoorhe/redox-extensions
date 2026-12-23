@@ -34,6 +34,14 @@ public static class ObservedLint
         return errs;
     }
 
+    /// <summary>One landblock's monster file.  Its spot ids carry the landblock, so they can't clash with another file's.</summary>
+    public static List<string> LintMonsterFile(string rel, string text, IReadOnlyList<string> names)
+    {
+        var errs = new List<string>();
+        LintFile(rel, text, names, new Dictionary<string, string>(StringComparer.Ordinal), errs);
+        return errs;
+    }
+
     public static string? NameHit(string text, IReadOnlyList<string> names) =>
         names.FirstOrDefault(n => text.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0);
 
@@ -55,7 +63,7 @@ public static class ObservedLint
             return;
         }
 
-        if (rel == OverlayLayout.MonsterFile)
+        if (rel.StartsWith("monsters/", StringComparison.Ordinal))
         {
             LintMonsters(rel, data, ids, errs);
             return;
@@ -108,7 +116,7 @@ public static class ObservedLint
     private static readonly string[] SpotKinds = { "fixed", "mixed", "unknown" };
     private static readonly string[] SpotQualities = { "ok", "moving", "seed" };
 
-    /// <summary><c>monsters/spawns.observed.json</c> (MonsterRecorder.md §5): schema, unique kebab ids, Pos, nav, names
+    /// <summary><c>monsters/spawns/&lt;landblock&gt;.observed.json</c> (MonsterRecorder.md §5): schema, unique kebab ids, Pos, nav, names
     /// with counts, evidence, 8 hour buckets.</summary>
     private static void LintMonsters(string rel, JsonObject data, Dictionary<string, string> ids, List<string> errs)
     {
@@ -124,6 +132,9 @@ public static class ObservedLint
             return;
         }
 
+        var landblock = Path.GetFileName(rel).Split('.')[0];
+        if (Str(data["landblock"]) != landblock)
+            errs.Add($"{rel}: landblock must be {landblock}, as the file name");
         for (var i = 0; i < spots.Count; i++)
         {
             var where = $"{rel}[{i}]";
@@ -134,7 +145,7 @@ public static class ObservedLint
             }
 
             var id = Str(s["id"]);
-            if (id == null || !KebabRx.IsMatch(id) || !id.StartsWith("obs-mobspot-", StringComparison.Ordinal))
+            if (id == null || !KebabRx.IsMatch(id) || !id.StartsWith($"obs-mobspot-{landblock}-", StringComparison.Ordinal))
                 errs.Add($"{where}: id must be kebab-case obs-mobspot-<landblock>-<n>");
             else if (ids.TryGetValue(id, out var other))
                 errs.Add($"{where}: duplicate id {id} (also in {other})");
@@ -358,12 +369,13 @@ public static class ObservedLint
     public static IEnumerable<(string Rel, JsonObject Root)> HandWrittenFiles(OverlayLayout layout)
     {
         var observed = new HashSet<string>(OverlayLayout.ObservedFiles.Select(layout.FilePath), StringComparer.OrdinalIgnoreCase);
+        var monsters = layout.FilePath("monsters") + Path.DirectorySeparatorChar; // the Observer's own, and big
         foreach (var (dir, name) in new[] { (layout.CommonDir, "common"), (layout.OverlayDir, layout.Server) })
         {
             if (!Directory.Exists(dir)) continue;
             foreach (var f in Directory.EnumerateFiles(dir, "*.json", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal))
             {
-                if (observed.Contains(f)) continue;
+                if (observed.Contains(f) || f.StartsWith(monsters, StringComparison.OrdinalIgnoreCase)) continue;
                 JsonObject? root;
                 try { root = JsonNode.Parse(File.ReadAllText(f), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject; }
                 catch (Exception e) when (e is JsonException or IOException) { continue; }

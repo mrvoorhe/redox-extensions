@@ -93,139 +93,83 @@ public static class ObserverCommands
         refreshRequest.Reset();
 
         using var db = ObserverDb.OpenWrite(o.DbPath!, out var rebuilt);
-        if (rebuilt) Log("schema changed: database rebuilt from the spool");
-        var ingestor = new Ingestor(db, o.SpoolDir!);
+        LowerPriority();
+        var loop = new ObserverLoop(o, services, db, () => ClientRunning(o.ClientProcess));
+        if (rebuilt)
+        {
+            // Everything has to come back, so the archives are read too (the loop only reads live files).
+            var all = loop.Ingestor.IngestAll(true);
+            Log($"schema changed: database rebuilt from the spool and its archives ({all.Records} records)");
+        }
 
+        // Only spool files count: this process writes observer.json into the same folder.
         using var changed = new AutoResetEvent(true);
-        using var watcher = new FileSystemWatcher(o.SpoolDir!) { IncludeSubdirectories = false, EnableRaisingEvents = false };
+        using var watcher = new FileSystemWatcher(o.SpoolDir!, "*.jsonl") { IncludeSubdirectories = false, EnableRaisingEvents = false };
         watcher.Changed += (_, _) => changed.Set();
         watcher.Created += (_, _) => changed.Set();
         watcher.Renamed += (_, _) => changed.Set();
         try { watcher.EnableRaisingEvents = true; }
         catch (Exception e) when (e is IOException or ArgumentException) { Log($"watcher unavailable, polling only: {e.Message}"); }
 
-        var debounce = TimeSpan.FromMilliseconds(o.DebounceMs);
-        var minPassGap = TimeSpan.FromSeconds(o.MinAnalysisSeconds);
-        DateTime? lastPass = null; // the first pass is not held back
-        var idle = TimeSpan.FromMinutes(o.IdleMinutes);
-        var poll = TimeSpan.FromSeconds(o.PollSeconds);
-        var lastClient = DateTime.UtcNow;
-        var lastChange = DateTime.UtcNow;
-        var dirty = false;
         Log($"observer running: spool {o.SpoolDir}, db {o.DbPath}, " +
             (string.IsNullOrEmpty(o.MonoRoot) ? "no mono repo root: publishing is off" : $"publishing to {o.MonoRoot} (server {o.Server}, autocommit {(o.AutoCommit ? "on" : "off")})"));
-        if (ObserverMeta.NeedsAnalysisFlag(db))
-        {
-            dirty = true; // an earlier run ingested lines it never got to analyse
-            Log("the previous run left data unanalysed: analysing after the debounce");
-        }
 
-        var first = true;
-        var summary = new IngestSummary(TimeSpan.FromMinutes(10));
-        var errorRepeats = new RepeatFilter(TimeSpan.FromHours(1));
+        var gap = TimeSpan.FromMilliseconds(o.IngestGapMs);
         var refreshing = false; // a request taken by the wait below, not yet answered
         while (true)
         {
             // Take the request before reading the spool, so the pass that answers it has everything sent before it.
             if (refreshRequest.WaitOne(0)) refreshing = true;
-            var result = ingestor.IngestAll(false);
-            foreach (var err in result.Errors)
-                if (errorRepeats.ShouldLog(err)) Log($"ingest error: {err}");
-            if (result.Records + result.SkippedUnknown + result.SkippedMalformed > 0)
-            {
-                dirty = true;
-                lastChange = DateTime.UtcNow;
-                ObserverMeta.SetNeedsAnalysis(db, true);
-                var line = summary.Add(result.Records, result.SkippedUnknown, result.SkippedMalformed);
-                if (line != null) Log(line);
-            }
-
-            if (result.FilesTouched > 0 || first)
-                WriteReadState(o, db);
-            first = false;
-
-            foreach (var name in Archiver.Run(db, o.SpoolDir!, services.Today()))
-                Log($"archived {name}");
-
-            var clientAlive = ClientRunning(o.ClientProcess);
-            var now = DateTime.UtcNow;
-            if (clientAlive) lastClient = now;
-
-            var passDue = lastPass == null || now - lastPass.Value >= minPassGap;
-            if (dirty && (refreshing || (now - lastChange >= debounce && passDue)))
-            {
-                if (refreshing) Log("refresh requested: analysing now");
-                CallHooks(services, new ObserverContext(o, db, false));
-                WriteReadState(o, db);
-                dirty = false;
-                lastPass = DateTime.UtcNow;
-            }
-
+            var started = Stopwatch.GetTimestamp();
+            var step = loop.Step(refreshing);
             if (refreshing)
             {
                 // A request that came in during the pass needs a read and a pass of its own before anyone is answered.
-                if (refreshRequest.WaitOne(0)) continue;
+                if (!step.Exit && refreshRequest.WaitOne(0)) continue;
                 refreshAnswer.Set();
                 refreshing = false;
             }
 
-            if (!clientAlive && now - lastClient >= idle && result.Failed == 0)
+            if (step.Exit) return Ok;
+
+            var woke = WaitHandle.WaitAny(new WaitHandle[] { stop, refreshRequest, changed }, step.Wait);
+            if (woke == 2)
             {
-                if (summary.Flush() is { } rest) Log(rest);
-                Log("no client running and the spool is fully read: final pass, exiting");
-                CallHooks(services, new ObserverContext(o, db, true));
-                return Ok;
+                // Clients append all the time: read what gathered in the gap in one go.
+                var rest = gap - Stopwatch.GetElapsedTime(started);
+                if (rest > TimeSpan.Zero) woke = WaitHandle.WaitAny(new WaitHandle[] { stop, refreshRequest }, rest);
             }
 
-            var wait = poll;
-            if (dirty)
-            {
-                var untilPass = debounce - (now - lastChange);
-                if (lastPass != null && minPassGap - (now - lastPass.Value) > untilPass)
-                    untilPass = minPassGap - (now - lastPass.Value);
-                wait = Min(wait, untilPass);
-            }
-            if (!clientAlive) wait = Min(wait, idle - (now - lastClient));
-            if (wait < TimeSpan.FromMilliseconds(5)) wait = TimeSpan.FromMilliseconds(5);
-
-            var woke = WaitHandle.WaitAny(new WaitHandle[] { stop, changed, refreshRequest }, wait);
             if (woke == 0)
             {
-                if (summary.Flush() is { } rest) Log(rest);
+                loop.Stopped();
                 Log("stop requested, exiting");
                 return Ok;
             }
 
-            if (woke == 2) refreshing = true; // the wait took the (auto-reset) request
+            if (woke == 1) refreshing = true; // the wait took the (auto-reset) request
         }
     }
 
-    private static void WriteReadState(ObserverOptions o, SqliteConnection db)
+    /// <summary>The games come first.</summary>
+    private static void LowerPriority()
     {
-        try { ReadState.Write(o.SpoolDir!, db, DateTime.UtcNow); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log($"could not write {ReadState.FileName}: {e.Message}"); }
+        try
+        {
+            using var me = Process.GetCurrentProcess();
+            me.PriorityClass = ProcessPriorityClass.BelowNormal;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+        {
+            Log($"could not lower the process priority: {e.Message}");
+        }
     }
-
-    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
     private static bool ClientRunning(string name)
     {
         var procs = Process.GetProcessesByName(name);
         try { return procs.Length > 0; }
         finally { foreach (var p in procs) p.Dispose(); }
-    }
-
-    private static void CallHooks(ObserverServices services, ObserverContext context)
-    {
-        try
-        {
-            services.Analysis.Run(context);
-            services.Publisher.Publish(context);
-        }
-        catch (Exception e)
-        {
-            Log($"analysis/publish failed: {e.Message}");
-        }
     }
 
     // ---------------------------------------------------------------- stop
@@ -378,7 +322,7 @@ public static class ObserverCommands
             OverlayPublisher.LogOutcome(outcome);
             Console.Out.WriteLine(outcome.Written.Count + outcome.Deleted.Count == 0
                 ? "no observed file changed"
-                : $"wrote {string.Join(", ", outcome.Written)}" + (outcome.Deleted.Count > 0 ? $"; deleted {string.Join(", ", outcome.Deleted)}" : ""));
+                : $"wrote {OverlayPublisher.FileList(outcome.Written)}" + (outcome.Deleted.Count > 0 ? $"; deleted {OverlayPublisher.FileList(outcome.Deleted)}" : ""));
             if (outcome.Ignored.Count > 0) Console.Out.WriteLine($"ignored {outcome.Ignored.Count} items");
             foreach (var e in outcome.Errors) Console.Error.WriteLine($"lint: {e}");
             Console.Out.WriteLine(outcome.Committed ? $"committed: {outcome.CommitMessage}" : $"not committed: {outcome.CommitNote}");
@@ -488,6 +432,8 @@ public static class ObserverCommands
             output.WriteLine($"last file write: {ObserverMeta.Get(db, ObserverMeta.LastWrite) ?? "never"}");
             output.WriteLine($"needs analysis: {(ObserverMeta.NeedsAnalysisFlag(db) ? "yes" : "no")}");
             output.WriteLine($"last commit: {LastCommitText(o, db)}");
+            output.WriteLine($"last hour: {ObserverMeta.Get(db, ObserverMeta.LastCost) ?? "not measured yet"}");
+            if (ObserverMeta.Get(db, ObserverMeta.LastMobPass) is { } mobPass) output.WriteLine($"last monster pass: {mobPass}");
             using (var vc = db.CreateCommand())
             {
                 vc.CommandText = "SELECT code, COUNT(*) FROM verdict GROUP BY code ORDER BY code";

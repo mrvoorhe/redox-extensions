@@ -71,10 +71,4 @@ public sealed class AnalysisResult
     public List<AbsentCandidate> Absent { get; } = new();
     public List<TeleportRow> Teleports { get; } = new();
     public List<VisitInfo> Visits { get; } = new();
-
-    /// <summary>Monster spawn spots (MonsterRecorder.md §4); null when there are no monster sightings.</summary>
-    public MobResult? Mobs { get; set; }
-
-    /// <summary>Every monster sighting, after the ignore list's name rules.</summary>
-    public List<MobSighting> MobSightings { get; } = new();
 }

@@ -6,12 +6,13 @@ namespace RedoxExtensions.Observer;
 /// schema version changes.</summary>
 public static class ObserverDb
 {
-    /// <summary>2: monster tables (MonsterRecorder.md §4.1).</summary>
-    public const int SchemaVersion = 2;
+    /// <summary>2: monster tables (MonsterRecorder.md §4.1).  3: spots kept up to date instead of regrouped each pass
+    /// (§12); a version 2 database is changed in place.</summary>
+    public const int SchemaVersion = 3;
 
     /// <summary>Tables whose rows belong to one spool file (deleted when that file is restarted).</summary>
     public static readonly string[] FileTables =
-        { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event", "mob_sighting" };
+        { "session", "sighting", "visit", "teleport", "use_event", "use_item", "cast_event", "mob_sighting", "mob_visited" };
 
     private const string Ddl = """
         CREATE TABLE spool_progress(
@@ -33,6 +34,7 @@ public static class ObserverDb
         CREATE TABLE visit(
           id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, pid INTEGER, lb TEXT NOT NULL, indoor INTEGER NOT NULL,
           enter TEXT NOT NULL, leave TEXT, t TEXT NOT NULL, cells TEXT, grid TEXT,
+          counted INTEGER NOT NULL DEFAULT 0,
           UNIQUE(file_id, lb, enter));
         CREATE TABLE teleport(
           id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, t TEXT NOT NULL, enter TEXT, exit TEXT, settled INTEGER,
@@ -59,15 +61,8 @@ public static class ObserverDb
         CREATE TABLE mob_sighting(
           id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, t TEXT NOT NULL, obj_id INTEGER NOT NULL, wcid INTEGER,
           name TEXT NOT NULL, species TEXT, level INTEGER, cell TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL,
-          z REAL NOT NULL, heading REAL, game_hour REAL, still INTEGER, source TEXT NOT NULL);
-        CREATE TABLE mob_spot(
-          id INTEGER PRIMARY KEY, stable_id TEXT NOT NULL, landblock TEXT NOT NULL, cell TEXT, x REAL, y REAL, z REAL,
-          spread REAL, sightings INTEGER NOT NULL, days INTEGER NOT NULL, first_seen TEXT, last_seen TEXT,
-          weight REAL, kind TEXT, quality TEXT, visits INTEGER);
-        CREATE TABLE mob_spot_name(
-          spot_id INTEGER NOT NULL, name TEXT NOT NULL, wcids TEXT, sightings INTEGER NOT NULL, first_seen TEXT,
-          last_seen TEXT, level_min INTEGER, level_max INTEGER, species TEXT);
-        CREATE TABLE mob_spot_hours(spot_id INTEGER NOT NULL, bucket INTEGER NOT NULL, sightings INTEGER NOT NULL);
+          z REAL NOT NULL, heading REAL, game_hour REAL, still INTEGER, source TEXT NOT NULL,
+          spot_id INTEGER);
         CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX ix_mob_sighting_file ON mob_sighting(file_id);
         CREATE INDEX ix_session_file ON session(file_id);
@@ -77,6 +72,33 @@ public static class ObserverDb
         CREATE INDEX ix_use_event_file ON use_event(file_id);
         CREATE INDEX ix_use_item_file ON use_item(file_id);
         CREATE INDEX ix_cast_event_file ON cast_event(file_id);
+        """;
+
+    /// <summary>
+    /// The monster spots.  <c>mob_sighting.spot_id</c> is null until a sighting is worked into a spot (0 = left out), and
+    /// <c>visit.counted</c> is 0 until a visit is, so a pass finds what is new without looking at the rest.
+    /// <c>mob_spot.state</c> is the spot's counts and position sample (JSON).  <c>mob_visited</c> is which file's player
+    /// was in which outdoor 24 m square (a, b) or indoor cell (landblock, cell).  <c>mob_dirty</c> lists the landblocks
+    /// whose file is behind, <c>mob_regroup</c> those to group again from their sightings.
+    /// </summary>
+    private const string MobSpotDdl = """
+        CREATE TABLE mob_spot(
+          id INTEGER PRIMARY KEY, stable_id TEXT NOT NULL UNIQUE, landblock TEXT NOT NULL, indoor INTEGER NOT NULL,
+          x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, sightings INTEGER NOT NULL, visits INTEGER NOT NULL,
+          state TEXT NOT NULL);
+        CREATE TABLE mob_anchor(
+          stable_id TEXT PRIMARY KEY, landblock TEXT NOT NULL, n INTEGER NOT NULL, indoor INTEGER NOT NULL,
+          x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL);
+        CREATE TABLE mob_name(name TEXT PRIMARY KEY, dropped INTEGER NOT NULL);
+        CREATE TABLE mob_visited(
+          indoor INTEGER NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL, file_id INTEGER NOT NULL,
+          PRIMARY KEY(indoor, a, b, file_id)) WITHOUT ROWID;
+        CREATE TABLE mob_dirty(landblock TEXT PRIMARY KEY);
+        CREATE TABLE mob_regroup(landblock TEXT PRIMARY KEY);
+        CREATE INDEX ix_mob_spot_lb ON mob_spot(landblock);
+        CREATE INDEX ix_mob_anchor_lb ON mob_anchor(landblock);
+        CREATE INDEX ix_mob_sighting_spot ON mob_sighting(spot_id);
+        CREATE INDEX ix_visit_new ON visit(id) WHERE counted=0;
         """;
 
     public static string ConnectionString(string path, bool readOnly) =>
@@ -100,13 +122,31 @@ public static class ObserverDb
         Exec(conn, "PRAGMA busy_timeout=5000");
         rebuilt = false;
         var version = UserVersion(conn);
-        if (version != SchemaVersion)
+        if (version == 2)
+        {
+            Upgrade2To3(conn);
+        }
+        else if (version != SchemaVersion)
         {
             rebuilt = version != 0;
             Reset(conn);
         }
 
         return conn;
+    }
+
+    /// <summary>Keeps every row read so far (the spool's older files may be archived, or gone).  The spots are grouped again
+    /// from the sightings in the next pass; their ids come back from the anchors.</summary>
+    private static void Upgrade2To3(SqliteConnection conn)
+    {
+        using var tx = conn.BeginTransaction();
+        foreach (var t in new[] { "mob_spot", "mob_spot_name", "mob_spot_hours" })
+            Exec(conn, $"DROP TABLE IF EXISTS {t}", tx);
+        Exec(conn, "ALTER TABLE mob_sighting ADD COLUMN spot_id INTEGER", tx);
+        Exec(conn, "ALTER TABLE visit ADD COLUMN counted INTEGER NOT NULL DEFAULT 0", tx);
+        Exec(conn, MobSpotDdl, tx);
+        Exec(conn, $"PRAGMA user_version={SchemaVersion}", tx);
+        tx.Commit();
     }
 
     public static SqliteConnection OpenRead(string path)
@@ -135,6 +175,7 @@ public static class ObserverDb
         foreach (var t in tables)
             Exec(conn, $"DROP TABLE \"{t}\"", tx);
         Exec(conn, Ddl, tx);
+        Exec(conn, MobSpotDdl, tx);
         Exec(conn, $"PRAGMA user_version={SchemaVersion}", tx);
         tx.Commit();
     }

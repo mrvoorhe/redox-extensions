@@ -28,8 +28,15 @@ public class MobSpotsTests
             "Grievver", 80, new CellPos(cell, x, y, z), hour, still, source);
     }
 
-    private static MobResult Analyse(IEnumerable<MobSighting> s, IReadOnlyList<MobAnchor>? anchors = null) =>
-        MobSpots.Analyse(s.ToList(), new List<VisitInfo>(), new HashSet<string> { "2026-12-10.1.jsonl" }, anchors ?? new List<MobAnchor>());
+    private sealed record Outcome(List<MobSpotState> Spots, MobUpdate Update);
+
+    private static Outcome Analyse(IEnumerable<MobSighting> s, IReadOnlyList<MobAnchor>? anchors = null, Func<string, bool>? ignore = null)
+    {
+        using var db = new MobDb();
+        db.Add(s);
+        var u = db.Update(ignore, anchors);
+        return new Outcome(db.Spots, u);
+    }
 
     [Test]
     public void TenRespawnsWithinThreeMetresAreOneSpot()
@@ -62,7 +69,7 @@ public class MobSpotsTests
         s.Add(S("Grievver", 106.5, 30, 200, still: false)); // within the spot radius' reach of the chain, but moving
         s.Add(S("Grievver", 115, 30, 210, still: false));
         var after = Analyse(s);
-        var spot = after.Spots.OrderByDescending(p => p.Sightings.Count).First();
+        var spot = after.Spots.OrderByDescending(p => p.Total).First();
         Assert.That(Math.Abs(spot.X - before.X), Is.LessThanOrEqualTo(1.0));
     }
 
@@ -112,7 +119,7 @@ public class MobSpotsTests
             S("Grievver", 20, 20, 0, still: false), S("Grievver", 20.5, 20, 5, still: false),
             S("Rabbit", 150, 150, 0, source: "mobsurvey", hour: null), S("Rabbit", 150, 150.5, 1, source: "mobsurvey", hour: null),
         });
-        var byName = r.Spots.ToDictionary(x => x.Sightings[0].Name);
+        var byName = r.Spots.ToDictionary(x => x.Names.Keys.Single());
         Assert.That(byName["Grievver"].Quality, Is.EqualTo("moving"));
         Assert.That(byName["Rabbit"].Quality, Is.EqualTo("seed"));
     }
@@ -129,18 +136,17 @@ public class MobSpotsTests
     public void IgnoredNamesAreDroppedAndCounted()
     {
         var s = new[] { S("Grievver", 20, 20, 0), S("Rexford's Pet", 20, 20, 1) };
-        var r = MobSpots.Analyse(s, new List<VisitInfo>(), new HashSet<string>(), new List<MobAnchor>(), n => n.Contains("Pet"));
-        Assert.That(r.IgnoredSightings, Is.EqualTo(1));
-        Assert.That(r.Spots.SelectMany(x => x.Sightings).Select(x => x.Name), Is.EqualTo(new[] { "Grievver" }));
+        var r = Analyse(s, ignore: n => n.Contains("Pet"));
+        Assert.That(r.Update.Ignored, Is.EqualTo(1));
+        Assert.That(r.Spots.SelectMany(x => x.Names.Keys), Is.EqualTo(new[] { "Grievver" }));
     }
 
     [Test]
     public void FileJsonPassesLint()
     {
         var r = Analyse(Enumerable.Range(0, 3).Select(i => S("Grievver", 20, 20, i)));
-        var text = PublishJson.Render(MobSpots.FileJson(r.Spots.Select(MobSpots.SpotJson), r.Newest));
-        var errs = ObservedLint.Lint(new Dictionary<string, string> { [OverlayLayout.MonsterFile] = text },
-            new Dictionary<string, string>(), Array.Empty<string>());
+        var text = MobSpots.FileText("A9B4", r.Spots);
+        var errs = ObservedLint.LintMonsterFile(OverlayLayout.MonsterFile("A9B4"), text, Array.Empty<string>());
         Assert.That(errs, Is.Empty);
         var doc = JsonNode.Parse(text)!;
         Assert.That(doc["schema"]!.GetValue<string>(), Is.EqualTo("redox-navoverlay/monster-spawns/1"));
@@ -152,8 +158,7 @@ public class MobSpotsTests
     public void LintCatchesABadSpot()
     {
         const string bad = """{"schema":"redox-navoverlay/monster-spawns/1","source":"observer","spots":[{"id":"obs-mobspot-A9B4-1","at":{"cell":"A9B40022","x":1,"y":2,"z":3}}]}""";
-        var errs = ObservedLint.Lint(new Dictionary<string, string> { [OverlayLayout.MonsterFile] = bad },
-            new Dictionary<string, string>(), Array.Empty<string>());
+        var errs = ObservedLint.LintMonsterFile(OverlayLayout.MonsterFile("A9B4"), bad, Array.Empty<string>());
         Assert.That(errs, Is.Not.Empty);
     }
 
@@ -162,54 +167,5 @@ public class MobSpotsTests
     {
         Assert.That(OverlayPublisher.CommitMessage(new PublishPlan { Server = "ilt" }, 3), Is.EqualTo("observer: +3 spawn spots"));
         Assert.That(OverlayPublisher.CommitMessage(new PublishPlan { Server = "ilt" }), Is.EqualTo("observer: update"));
-    }
-}
-
-/// <summary>The spawn file through the publisher: written once, then left alone; spot-id ignore rules.</summary>
-[TestFixture]
-public class MobPublishTests
-{
-    private PubSandbox _sb = null!;
-
-    [SetUp]
-    public void SetUp() => _sb = new PubSandbox(git: false);
-
-    [TearDown]
-    public void TearDown() => _sb.Dispose();
-
-    private static PublishPlan Plan(params string[] names)
-    {
-        var s = names.SelectMany((n, k) => Enumerable.Range(0, 3).Select(i =>
-        {
-            var t = new DateTime(2026, 12, 10, 18, k, i, DateTimeKind.Utc);
-            return new MobSighting("f", t.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"), t, 100 + k * 10 + i, 5, n, null, null,
-                new CellPos(0xA9B40022, 20 + k * 50, 20, 40), 3.0, true, "spool");
-        })).ToList();
-        var r = MobSpots.Analyse(s, new List<VisitInfo>(), new HashSet<string> { "f" }, new List<MobAnchor>());
-        var plan = new PublishPlan { Server = "ilt", Monsters = new MonsterPlan { Generated = r.Newest, Anchors = MobSpots.AnchorsJson(r.Anchors) } };
-        plan.Monsters.Spots.AddRange(r.Spots.Select(x => (x.Id, MobSpots.SpotJson(x))));
-        return plan;
-    }
-
-    [Test]
-    public void SecondPublishWithNoNewDataChangesNothing()
-    {
-        var first = _sb.Apply(Plan("Grievver", "Rabbit"), CommitMode.Never);
-        Assert.That(first.Errors, Is.Empty);
-        Assert.That(first.Written, Does.Contain(OverlayLayout.MonsterFile));
-        var text = _sb.Read(OverlayLayout.MonsterFile);
-        var second = _sb.Apply(Plan("Grievver", "Rabbit"), CommitMode.Never);
-        Assert.That(second.Written, Is.Empty);
-        Assert.That(_sb.Read(OverlayLayout.MonsterFile), Is.EqualTo(text));
-    }
-
-    [Test]
-    public void IgnoredSpotIdIsLeftOut()
-    {
-        _sb.WriteHand("observed.ignore.json", """{"schema":"redox-navoverlay/observed-ignore/1","ignore":[{"id":"obs-mobspot-a9b4-2","reason":"test"}]}""");
-        _sb.Apply(Plan("Grievver", "Rabbit"), CommitMode.Never);
-        var text = _sb.Read(OverlayLayout.MonsterFile);
-        Assert.That(text, Does.Contain("obs-mobspot-a9b4-1"));
-        Assert.That(text, Does.Not.Contain("obs-mobspot-a9b4-2"));
     }
 }

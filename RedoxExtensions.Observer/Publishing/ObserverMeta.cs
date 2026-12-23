@@ -8,6 +8,8 @@ public static class ObserverMeta
     public const string NeedsAnalysis = "needs_analysis";
     public const string LastWrite = "last_write";
     public const string LastCommit = "last_commit";
+    public const string LastCost = "last_cost";
+    public const string LastMobPass = "last_mob_pass";
 
     public static string? Get(SqliteConnection db, string key)
     {

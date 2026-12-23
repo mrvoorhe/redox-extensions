@@ -3,8 +3,10 @@ using RedoxExtensions.Observer.Publishing;
 
 namespace RedoxExtensions.Observer;
 
-/// <summary>What a hook gets: the options and an open (writable) database connection.</summary>
-public sealed record ObserverContext(ObserverOptions Options, SqliteConnection Db, bool Final);
+/// <summary>What a hook gets: the options, an open (writable) database connection and what changed since the last pass.</summary>
+/// <param name="World">Something other than monsters arrived: the NPC/portal/teleport analysis has to run.</param>
+/// <param name="Mobs">Monster sightings or visits arrived.</param>
+public sealed record ObserverContext(ObserverOptions Options, SqliteConnection Db, bool Final, bool World = true, bool Mobs = true);
 
 /// <summary>Analysis seam (Plan-WorldObserver.md §5): `run` calls it after new lines arrive and the debounce has
 /// passed, and once more (Final) before an idle exit.  The default is a no-op: the real analysis is

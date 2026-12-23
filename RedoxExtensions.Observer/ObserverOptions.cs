@@ -32,8 +32,12 @@ public sealed class ObserverOptions
     public string ClientProcess { get; set; } = "acclient";
     public int DebounceMs { get; set; } = 5000;
 
-    /// <summary>`run`: the least time between two analysis passes.  Each pass re-reads the whole database and rewrites
-    /// the overlay files, so with monster recording on a pass every few seconds kept a core busy.  The first pass
+    /// <summary>`run`: the least time between two reads of the spool.  Clients append about every second while monsters
+    /// are recorded; a `refresh` does not wait for it.</summary>
+    public int IngestGapMs { get; set; } = 2000;
+
+    /// <summary>`run`: the least time between two analysis passes.  The NPC and portal analysis re-reads its whole
+    /// history each time.  The first pass
     /// and the final one at idle exit are not held back, nor is a pass asked for with `refresh`.</summary>
     public double MinAnalysisSeconds { get; set; } = 1800;
 
@@ -53,7 +57,7 @@ public sealed class ObserverOptions
     private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal)
     {
         "--spool", "--mono-root", "--db", "--server", "--mutex-name", "--idle-minutes", "--client-process",
-        "--debounce-ms", "--min-analysis-seconds", "--poll-seconds", "--timeout",
+        "--debounce-ms", "--ingest-gap-ms", "--min-analysis-seconds", "--poll-seconds", "--timeout",
     };
 
     private static readonly HashSet<string> FlagOptions = new(StringComparer.Ordinal) { "--dry-run", "--no-commit" };
@@ -95,6 +99,7 @@ public sealed class ObserverOptions
                         if (o.PollSeconds <= 0) throw new UsageException("--poll-seconds must be positive");
                         break;
                     case "--debounce-ms": o.DebounceMs = (int)ParseNumber(a, v); break;
+                    case "--ingest-gap-ms": o.IngestGapMs = (int)ParseNumber(a, v); break;
                     case "--min-analysis-seconds": o.MinAnalysisSeconds = ParseNumber(a, v); break;
                     case "--timeout": o.TimeoutSeconds = ParseNumber(a, v); break;
                 }

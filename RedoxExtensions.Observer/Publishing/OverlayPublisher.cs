@@ -21,6 +21,8 @@ public sealed class PublishOutcome
     public List<string> Errors { get; } = new();
     public List<string> Notes { get; } = new();
     public List<IgnoreList.Hit> Ignored { get; } = new();
+    /// <summary>Report lines about monster spots.</summary>
+    public List<ReportItem> MobReport { get; } = new();
     public bool Committed { get; set; }
     public string? CommitMessage { get; set; }
     public string CommitNote { get; set; } = "";
@@ -43,9 +45,10 @@ public sealed class OverlayPublisher : IPublisher
         if (string.IsNullOrEmpty(o.MonoRoot) || !o.MonoRootExplicit)
             return;
         PublishPlan plan;
+        var world = context.World || _lastPlan == null;
         try
         {
-            plan = _services.BuildPlan(o, context.Db, _services.NowUtc());
+            plan = world ? _services.BuildPlan(o, context.Db, _services.NowUtc()) : _lastPlan!;
         }
         catch (Exception e)
         {
@@ -53,10 +56,20 @@ public sealed class OverlayPublisher : IPublisher
             return;
         }
 
-        var outcome = Apply(o, context.Db, plan, CommitMode.Auto);
-        ObserverMeta.SetNeedsAnalysis(context.Db, false);
+        _lastPlan = plan;
+        var outcome = Apply(o, context.Db, plan, CommitMode.Auto, world);
+        if (world) ObserverMeta.SetNeedsAnalysis(context.Db, false);
         LogOutcome(outcome, _noCommitRepeats, _lintRepeats);
     }
+
+    // The last NPC/portal analysis: a pass with only new monsters commits (and counts) what it found.
+    private PublishPlan? _lastPlan;
+    private readonly MonsterPublisher _monsters = new();
+
+    public MonsterPublisher Monsters => _monsters;
+
+    /// <summary>Monster report lines of passes that didn't write the report.</summary>
+    private readonly List<ReportItem> _mobReport = new();
 
     // The run loop publishes after every burst of data; the same reason or lint error need not be logged each time.
     private readonly RepeatFilter _noCommitRepeats = new(TimeSpan.FromHours(1));
@@ -67,8 +80,8 @@ public sealed class OverlayPublisher : IPublisher
     public static void LogOutcome(PublishOutcome outcome, RepeatFilter? noCommitRepeats = null, RepeatFilter? lintRepeats = null)
     {
         if (outcome.Written.Count + outcome.Deleted.Count > 0)
-            ObserverLog.Write($"published: wrote {string.Join(", ", outcome.Written)}" +
-                              (outcome.Deleted.Count > 0 ? $"; deleted {string.Join(", ", outcome.Deleted)}" : ""));
+            ObserverLog.Write($"published: wrote {FileList(outcome.Written)}" +
+                              (outcome.Deleted.Count > 0 ? $"; deleted {FileList(outcome.Deleted)}" : ""));
         if (outcome.Errors.Count > 0 && (lintRepeats == null || lintRepeats.ShouldLog(string.Join(";", outcome.Errors))))
             foreach (var e in outcome.Errors) ObserverLog.Write($"lint: {e}");
         if (outcome.Committed) ObserverLog.Write($"committed: {outcome.CommitMessage}");
@@ -76,7 +89,17 @@ public sealed class OverlayPublisher : IPublisher
             ObserverLog.Write($"no commit: {outcome.CommitNote}");
     }
 
-    public PublishOutcome Apply(ObserverOptions o, SqliteConnection? db, PublishPlan plan, CommitMode mode)
+    /// <summary>The files by name, the monster files as a number (a pass can write hundreds).</summary>
+    public static string FileList(IReadOnlyCollection<string> files)
+    {
+        var parts = files.Where(f => !f.StartsWith(OverlayLayout.MonsterDir + "/", StringComparison.Ordinal)).ToList();
+        if (files.Count > parts.Count) parts.Add($"{files.Count - parts.Count} monster file(s)");
+        return string.Join(", ", parts);
+    }
+
+    /// <param name="world">False when only monsters are new: <paramref name="plan"/> is what was published last, and its
+    /// files, the learned files and the report are left alone.</param>
+    public PublishOutcome Apply(ObserverOptions o, SqliteConnection? db, PublishPlan plan, CommitMode mode, bool world = true)
     {
         if (string.IsNullOrEmpty(o.MonoRoot)) throw new InvalidOperationException("no mono repo root: nothing to publish to");
         var server = string.IsNullOrEmpty(o.Server) ? plan.Server : o.Server;
@@ -87,16 +110,45 @@ public sealed class OverlayPublisher : IPublisher
         // Ignore list
         var ignore = IgnoreList.Load(layout.IgnorePath);
         outcome.Errors.AddRange(ignore.Errors);
+        var nameSource = NameSource.Load(o.MonoRoot, _services.GetEnv, _services.ExeDir);
+        outcome.Notes.AddRange(nameSource.Notes);
+
+        // With a broken ignore list, everything it should have left out would come back.
+        if (db != null && ignore.Errors.Count == 0)
+            _monsters.Run(db, layout, ignore, nameSource.Names, outcome);
+        _mobReport.AddRange(outcome.MobReport);
+        if (_mobReport.Count > 500) _mobReport.RemoveRange(0, _mobReport.Count - 500);
+
+        if (world) ApplyWorld(server, db, plan, layout, ignore, nameSource.Names, outcome);
+
+        if (db != null && outcome.Written.Count + outcome.Deleted.Count > 0)
+            ObserverMeta.Set(db, ObserverMeta.LastWrite, now.ToString("O"));
+
+        if (outcome.LintFailed)
+        {
+            outcome.CommitNote = "lint failed: files with errors left as they were";
+            return outcome;
+        }
+
+        TryCommit(o, layout, plan, db, mode, now, outcome);
+        return outcome;
+    }
+
+    /// <summary>The NPC, portal, teleport and avoid files, the learned files and the report.</summary>
+    private void ApplyWorld(string server, SqliteConnection? db, PublishPlan plan, OverlayLayout layout, IgnoreList ignore,
+                            IReadOnlyList<string> names, PublishOutcome outcome)
+    {
         var applied = ignore.Apply(plan.Items);
         outcome.Ignored.AddRange(applied.Dropped.OrderBy(h => h.ItemId, StringComparer.Ordinal));
 
         // Render
+        var unknown = new List<string>();
         var rendered = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var group in applied.Kept.GroupBy(i => i.File, StringComparer.Ordinal))
         {
             if (Array.IndexOf(OverlayLayout.ObservedFiles, group.Key) < 0)
             {
-                outcome.Errors.Add($"plan item for an unknown file {group.Key}");
+                unknown.Add($"plan item for an unknown file {group.Key}");
                 continue;
             }
 
@@ -110,25 +162,11 @@ public sealed class OverlayPublisher : IPublisher
             rendered[group.Key] = PublishJson.Render(doc);
         }
 
-        // Monster spawn spots (MonsterRecorder.md §4.4): the name rules were applied by the analysis, id rules apply here.
-        if (plan.Monsters is { } monsters)
-        {
-            var spots = new List<JsonObject>();
-            foreach (var (id, json) in monsters.Spots)
-            {
-                if (ignore.SpotRule(id) is { } rule) outcome.Ignored.Add(new IgnoreList.Hit(rule, id));
-                else spots.Add(json);
-            }
-
-            if (spots.Count > 0)
-                rendered[OverlayLayout.MonsterFile] = PublishJson.Render(Analysis.MobSpots.FileJson(spots, monsters.Generated));
-        }
-
         // Lint
-        var nameSource = NameSource.Load(o.MonoRoot, _services.GetEnv, _services.ExeDir);
-        outcome.Notes.AddRange(nameSource.Notes);
         var handIds = ObservedLint.HandWrittenIds(layout);
-        outcome.Errors.AddRange(ObservedLint.Lint(rendered, handIds, nameSource.Names));
+        var lintErrors = ObservedLint.Lint(rendered, handIds, names);
+        lintErrors.AddRange(unknown);
+        outcome.Errors.AddRange(lintErrors);
 
         // Report and learned files are always written; the observed files only when lint passed.
         var conflicts = Conflicts.Find(applied.Kept, layout, handIds);
@@ -139,11 +177,7 @@ public sealed class OverlayPublisher : IPublisher
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException) { outcome.Notes.Add($"coverage.json not written: {e.Message}"); }
         }
 
-        if (outcome.LintFailed)
-        {
-            outcome.CommitNote = "lint failed: files left as they were";
-            return outcome;
-        }
+        if (lintErrors.Count + ignore.Errors.Count > 0) return;
 
         foreach (var rel in OverlayLayout.ObservedFiles)
         {
@@ -158,15 +192,6 @@ public sealed class OverlayPublisher : IPublisher
                 outcome.Deleted.Add(rel);
             }
         }
-
-        if (plan.Monsters?.Anchors is { } anchors)
-            PublishJson.WriteIfChanged(Analysis.Analyzer.AnchorsPath(layout), PublishJson.Render(anchors));
-
-        if (db != null && outcome.Written.Count + outcome.Deleted.Count > 0)
-            ObserverMeta.Set(db, ObserverMeta.LastWrite, now.ToString("O"));
-
-        TryCommit(o, layout, plan, db, mode, now, outcome);
-        return outcome;
     }
 
     private void WriteLearned(OverlayLayout layout, PublishPlan plan, PublishOutcome outcome, List<ReportItem> conflicts)
@@ -176,7 +201,8 @@ public sealed class OverlayPublisher : IPublisher
         var pending = new JsonArray();
         foreach (var p in plan.Pending) pending.Add(p.DeepClone());
         PublishJson.WriteIfChanged(layout.PendingPath, PublishJson.Render(pending));
-        PublishJson.WriteIfChanged(layout.ReportPath, ReportWriter.Render(layout.Server, plan, outcome, conflicts));
+        PublishJson.WriteIfChanged(layout.ReportPath, ReportWriter.Render(layout.Server, plan, outcome, conflicts, _mobReport));
+        _mobReport.Clear();
     }
 
     private void TryCommit(ObserverOptions o, OverlayLayout layout, PublishPlan plan, SqliteConnection? db, CommitMode mode,
@@ -190,6 +216,9 @@ public sealed class OverlayPublisher : IPublisher
 
         var rels = OverlayLayout.ObservedFiles.Select(layout.RepoRelative).ToList();
         var paths = rels.Where(r => File.Exists(Path.Combine(layout.MonoRoot, r))).Union(git.Tracked(rels)).OrderBy(r => r, StringComparer.Ordinal).ToList();
+        // The monster files go as their folder: hundreds of names would not fit on a Windows command line.
+        var monsters = layout.RepoRelative("monsters");
+        if (Directory.Exists(layout.FilePath("monsters")) || git.Tracked(new[] { monsters }).Count > 0) paths.Add(monsters);
         if (paths.Count == 0 || !git.Differs(paths)) { outcome.CommitNote = "observed files match HEAD"; return; }
 
         if (mode == CommitMode.Auto)
@@ -205,7 +234,7 @@ public sealed class OverlayPublisher : IPublisher
         if (!git.HeadAttached()) { outcome.CommitNote = "HEAD is detached"; return; }
         if (git.OperationInProgress()) { outcome.CommitNote = "a rebase or merge is in progress"; return; }
 
-        var message = CommitMessage(plan, NewSpotsSinceHead(git, layout));
+        var message = CommitMessage(plan, NewSpotsSinceHead(git, layout, db));
         var result = git.CommitOnly(paths, message);
         if (result.Code != 0)
         {
@@ -218,29 +247,20 @@ public sealed class OverlayPublisher : IPublisher
         if (db != null) ObserverMeta.Set(db, ObserverMeta.LastCommit, now.ToString("O"));
     }
 
-    /// <summary>Spawn spots in the monster file that the committed version doesn't have.</summary>
-    private static int NewSpotsSinceHead(GitRepo git, OverlayLayout layout)
+    /// <summary>Spawn spots the committed files don't have.</summary>
+    private static int NewSpotsSinceHead(GitRepo git, OverlayLayout layout, SqliteConnection? db)
     {
-        var path = layout.FilePath(OverlayLayout.MonsterFile);
-        if (!File.Exists(path)) return 0;
-        var now = Ids(File.ReadAllText(path));
-        var head = git.Run("show", "HEAD:" + layout.RepoRelative(OverlayLayout.MonsterFile));
-        var before = head.Code == 0 ? Ids(head.Out) : new HashSet<string>();
-        return now.Count(id => !before.Contains(id));
-
-        static HashSet<string> Ids(string text)
-        {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            try
-            {
-                if (JsonNode.Parse(text)?["spots"] is JsonArray spots)
-                    foreach (var s in spots.OfType<JsonObject>())
-                        if (s["id"]?.GetValue<string>() is { } id) ids.Add(id);
-            }
-            catch (System.Text.Json.JsonException) { }
-
-            return ids;
-        }
+        if (db == null) return 0;
+        // One spot per line, or (the old single file) one property per line.
+        var head = git.Run("grep", "-h", "-o", "-E", "\"id\": ?\"obs-mobspot-[0-9a-z-]+\"", "HEAD", "--", layout.RepoRelative("monsters"));
+        var before = head.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split('"')[^2]).ToHashSet(StringComparer.Ordinal);
+        var added = 0;
+        using var c = db.CreateCommand();
+        c.CommandText = "SELECT stable_id FROM mob_spot";
+        using var r = c.ExecuteReader();
+        while (r.Read())
+            if (!before.Contains(r.GetString(0))) added++;
+        return added;
     }
 
     public static string CommitMessage(PublishPlan plan, int newSpawnSpots = 0)
@@ -261,7 +281,8 @@ public sealed class OverlayPublisher : IPublisher
 
 internal static class ReportWriter
 {
-    public static string Render(string server, PublishPlan plan, PublishOutcome outcome, List<ReportItem> conflicts)
+    public static string Render(string server, PublishPlan plan, PublishOutcome outcome, List<ReportItem> conflicts,
+                                IReadOnlyCollection<ReportItem> mobReport)
     {
         var sb = new StringBuilder();
         sb.Append($"# Observer report: {server}\n\n");
@@ -273,7 +294,7 @@ internal static class ReportWriter
             foreach (var e in outcome.Errors) sb.Append("- ").Append(e).Append('\n');
         }
 
-        var items = plan.Report.OrderBy(r => r.Code, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal)
+        var items = plan.Report.Concat(mobReport).OrderBy(r => r.Code, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal)
             .ThenBy(r => r.Text, StringComparer.Ordinal).ToList();
         sb.Append("\n## Worth a glance\n\n");
         if (items.Count == 0) sb.Append("Nothing.\n");

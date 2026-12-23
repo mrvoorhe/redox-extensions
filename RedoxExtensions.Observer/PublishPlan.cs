@@ -29,23 +29,6 @@ public sealed class PublishPlan
 
     /// <summary>Count per verdict code (§5.2), including <c>confirmed</c>, for <c>status</c> and the commit message.</summary>
     public SortedDictionary<string, int> Counts { get; } = new(StringComparer.Ordinal);
-
-    /// <summary>Monster spawn spots for <c>monsters/spawns.observed.json</c> (MonsterRecorder.md §5); null = no monster
-    /// data, so no file.</summary>
-    public MonsterPlan? Monsters { get; set; }
-}
-
-/// <summary>The spawn spots before the ignore list's id rules (its name rules were applied by the analysis).</summary>
-public sealed class MonsterPlan
-{
-    /// <summary>Each spot's JSON, by id.</summary>
-    public List<(string Id, System.Text.Json.Nodes.JsonObject Json)> Spots { get; } = new();
-
-    /// <summary>The file's <c>generated</c>: the newest sighting behind it.</summary>
-    public DateTime? Generated { get; set; }
-
-    /// <summary>Every spot id given out so far, for <c>learned/&lt;server&gt;/mobspots.anchors.json</c>.</summary>
-    public System.Text.Json.Nodes.JsonObject? Anchors { get; set; }
 }
 
 /// <param name="File">Path relative to the server layer: <c>atlas/locations.observed.json</c>,

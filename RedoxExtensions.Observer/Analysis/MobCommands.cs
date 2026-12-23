@@ -9,7 +9,7 @@ namespace RedoxExtensions.Observer.Analysis;
 
 /// <summary>
 /// <c>observer mobs &lt;command&gt;</c> (MonsterRecorder.md §7.2): the queries of <see cref="MonsterSpawns"/> on the spots
-/// built from the database as the next publish would write them, plus <c>explain &lt;spot-id&gt;</c> (every sighting
+/// in the database as the next pass would leave them, plus <c>explain &lt;spot-id&gt;</c> (every sighting
 /// behind a spot) and <c>new [--days 7]</c> (names first seen lately).  Read-only; may run alongside <c>run</c>.
 /// </summary>
 public static class MobCommands
@@ -75,77 +75,36 @@ public static class MobCommands
             return ObserverCommands.Error;
         }
 
-        using var db = ObserverDb.OpenRead(o.DbPath);
-        if (ObserverDb.UserVersion(db) != ObserverDb.SchemaVersion)
+        using var file = ObserverDb.OpenRead(o.DbPath);
+        if (ObserverDb.UserVersion(file) != ObserverDb.SchemaVersion)
         {
             error.WriteLine("error: the database has an older schema; it is rebuilt on the next run (or `rebuild`)");
             return ObserverCommands.Error;
         }
 
-        var (result, sightings, ignore) = Build(o, db);
+        var layout = string.IsNullOrEmpty(o.MonoRoot) ? null : new OverlayLayout(o.MonoRoot, o.Server ?? "ilt");
+        var ignore = layout == null ? null : IgnoreList.Load(layout.IgnorePath);
+
+        // This only reads, so what no pass has worked in yet is worked into a copy.
+        using var copy = Ingestor.HasPendingMobWork(file) ? new SqliteConnection("Data Source=:memory:") : null;
+        if (copy != null)
+        {
+            copy.Open();
+            file.BackupDatabase(copy);
+            new MobSpotStore(copy).Update(ignore == null ? null : ignore.DropsMonster,
+                layout == null ? null : () => MobSpots.LoadAnchors(layout.AnchorsPath, MonsterPublisher.PublishedFiles(layout)));
+        }
+
+        var db = copy ?? file;
+        var spots = MobSpotStore.LoadSpots(db);
         var command = query[0].ToLowerInvariant();
-        if (command == "explain") return Explain(query, result, output, error);
-        if (command == "new") return New(query, sightings, result, output, error, (nowUtc ?? (() => DateTime.UtcNow))());
+        if (command == "explain") return Explain(query, db, spots, output, error);
+        if (command == "new") return New(query, db, spots, output, error, (nowUtc ?? (() => DateTime.UtcNow))());
 
-        var spots = result.Spots.Where(s => ignore?.SpotRule(s.Id) == null).Select(MobSpots.SpotJson).ToList();
-        var doc = MobSpots.FileJson(spots, result.Newest);
-        return MonsterSpawns.Run(query, output, error, getEnv, doc);
+        return MonsterSpawns.Run(query, output, error, getEnv, MobSpots.MergedJson(spots.Where(s => ignore?.SpotRule(s.Id) == null).ToList()));
     }
 
-    /// <summary>The spots as the next publish would make them (anchors and the ignore list's name rules applied).</summary>
-    public static (MobResult Result, List<MobSighting> Sightings, IgnoreList? Ignore) Build(ObserverOptions o, SqliteConnection db)
-    {
-        var all = MobSpots.Load(db);
-        List<MobAnchor> anchors = new();
-        IgnoreList? ignore = null;
-        if (!string.IsNullOrEmpty(o.MonoRoot))
-        {
-            var layout = new OverlayLayout(o.MonoRoot, o.Server ?? "ilt");
-            anchors = MobSpots.LoadAnchors(Analyzer.AnchorsPath(layout), layout.FilePath(OverlayLayout.MonsterFile));
-            ignore = IgnoreList.Load(layout.IgnorePath);
-        }
-
-        var sightings = ignore == null ? all : all.Where(s => !ignore.DropsMonster(s.Name)).ToList();
-        var result = MobSpots.Analyse(sightings, LoadVisits(db), MobSpots.MobRecorderFiles(db), anchors);
-        return (result, sightings, ignore);
-    }
-
-    /// <summary>The visits (latest record of each), as the analysis reads them.</summary>
-    public static List<VisitInfo> LoadVisits(SqliteConnection db)
-    {
-        var visits = new List<VisitInfo>();
-        using var c = db.CreateCommand();
-        c.CommandText = "SELECT p.name, v.lb, v.indoor, v.enter, v.cells, v.grid FROM visit v JOIN spool_progress p ON p.id = v.file_id ORDER BY v.enter, v.lb, p.name";
-        using var r = c.ExecuteReader();
-        while (r.Read())
-        {
-            if (!ushort.TryParse(r.GetString(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var lb)
-                || !DateTime.TryParse(r.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var enter))
-                continue;
-            var cells = new List<uint>();
-            var grid = new List<(int, int)>();
-            try
-            {
-                if (!r.IsDBNull(4))
-                    foreach (var e in JsonDocument.Parse(r.GetString(4)).RootElement.EnumerateArray())
-                        if (uint.TryParse(e.GetString(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var cell))
-                            cells.Add(cell);
-                if (!r.IsDBNull(5))
-                    foreach (var e in JsonDocument.Parse(r.GetString(5)).RootElement.EnumerateArray())
-                        grid.Add((e[0].GetInt32(), e[1].GetInt32()));
-            }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
-            {
-                continue;
-            }
-
-            visits.Add(new VisitInfo(r.GetString(0), lb, r.GetInt64(2) != 0, r.GetString(3), enter, cells, grid));
-        }
-
-        return visits;
-    }
-
-    private static int Explain(List<string> query, MobResult result, TextWriter output, TextWriter error)
+    private static int Explain(List<string> query, SqliteConnection db, List<MobSpotState> spots, TextWriter output, TextWriter error)
     {
         if (query.Count != 2)
         {
@@ -153,7 +112,7 @@ public static class MobCommands
             return ObserverCommands.Usage;
         }
 
-        var spot = result.Spots.FirstOrDefault(s => string.Equals(s.Id, query[1], StringComparison.OrdinalIgnoreCase));
+        var spot = spots.FirstOrDefault(s => string.Equals(s.Id, query[1], StringComparison.OrdinalIgnoreCase));
         if (spot == null)
         {
             error.WriteLine($"no spawn spot {query[1]}");
@@ -162,7 +121,7 @@ public static class MobCommands
 
         var json = MobSpots.SpotJson(spot);
         json["command"] = "explain";
-        json["sightingsList"] = new JsonArray(spot.Sightings.OrderBy(s => s.Time).Select(s => (JsonNode)new JsonObject
+        json["sightingsList"] = new JsonArray(MobSpotStore.SightingsOf(db, spot).Select(s => (JsonNode)new JsonObject
         {
             ["t"] = s.T, ["file"] = s.File, ["objId"] = s.ObjId, ["name"] = s.Name, ["wcid"] = s.Wcid, ["level"] = s.Level,
             ["species"] = s.Species, ["at"] = s.At.Format(), ["distance"] = Math.Round(Math.Sqrt((s.At.X - spot.X) * (s.At.X - spot.X) + (s.At.Y - spot.Y) * (s.At.Y - spot.Y)), 2),
@@ -172,7 +131,7 @@ public static class MobCommands
         return ObserverCommands.Ok;
     }
 
-    private static int New(List<string> query, List<MobSighting> sightings, MobResult result, TextWriter output, TextWriter error, DateTime now)
+    private static int New(List<string> query, SqliteConnection db, List<MobSpotState> spots, TextWriter output, TextWriter error, DateTime now)
     {
         var days = 7.0;
         if (query.Count == 3 && query[1] == "--days" && double.TryParse(query[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d >= 0)
@@ -184,10 +143,18 @@ public static class MobCommands
         }
 
         var cutoff = now.AddDays(-days);
-        var spotsOf = result.Spots.SelectMany(s => s.Sightings.Select(x => (x.Name, s.Id))).GroupBy(x => x.Name, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(x => x.Id).Distinct().Order(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
-        var names = sightings.GroupBy(s => s.Name, StringComparer.Ordinal)
-            .Select(g => new { Name = g.Key, First = g.Min(s => s.Time), Count = g.Count() })
+        var spotsOf = spots.SelectMany(s => s.Names.Keys.Select(n => (Name: n, s.Id))).GroupBy(x => x.Name, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Id).Order(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+        var seen = new List<(string Name, DateTime First, long Count)>();
+        using (var c = db.CreateCommand())
+        {
+            c.CommandText = "SELECT name, MIN(t), COUNT(*) FROM mob_sighting WHERE spot_id > 0 GROUP BY name";
+            using var r = c.ExecuteReader();
+            while (r.Read())
+                seen.Add((r.GetString(0), DateTime.Parse(r.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal), r.GetInt64(2)));
+        }
+
+        var names = seen
             .Where(n => n.First >= cutoff).OrderByDescending(n => n.First).ThenBy(n => n.Name, StringComparer.Ordinal).ToList();
         var json = new JsonObject
         {

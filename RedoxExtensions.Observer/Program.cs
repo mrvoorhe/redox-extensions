@@ -18,7 +18,7 @@ namespace RedoxExtensions.Observer
               mobs <where|density|near|along|avoid|missed|names|stats|explain|new> ...  (mobs help)
             options: --spool <dir> --mono-root <dir> --db <file> --server <name> --mutex-name <name>
             run options: --idle-minutes <n> --client-process <name> --debounce-ms <n> --min-analysis-seconds <n>
-                         --poll-seconds <n>
+                         --poll-seconds <n> --ingest-gap-ms <n>
             """;
 
         public static int Execute(string[] args, ObserverServices services)

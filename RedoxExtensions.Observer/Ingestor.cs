@@ -11,6 +11,11 @@ public sealed class IngestResult
 {
     /// <summary>Records inserted or merged this pass.</summary>
     public long Records { get; set; }
+    /// <summary>Of those, monster sightings and visits.</summary>
+    public long MobRecords { get; set; }
+    public long VisitRecords { get; set; }
+    /// <summary>Files opened to look for new lines (the rest had not changed).</summary>
+    public int FilesOpened { get; set; }
     public long SkippedUnknown { get; set; }
     public long SkippedMalformed { get; set; }
     public int FilesTouched { get; set; }
@@ -27,6 +32,13 @@ public sealed class Ingestor
 
     private readonly SqliteConnection _db;
     private readonly string _spoolDir;
+
+    /// <summary>A file fully read at this size and write time needs no opening.</summary>
+    private readonly Dictionary<string, (long Length, DateTime Written)> _read = new(StringComparer.Ordinal);
+    private int _passes;
+
+    /// <summary>Every this many passes all files are opened anyway, in case the file system reported a stale size.</summary>
+    public const int FullCheckEvery = 100;
 
     /// <summary>Test hook: runs just before each file's transaction commits (throw to simulate a crash).</summary>
     public Action? FaultBeforeCommit { get; set; }
@@ -65,11 +77,23 @@ public sealed class Ingestor
     public IngestResult IngestAll(bool includeArchive)
     {
         var result = new IngestResult();
+        var checkAll = _passes++ % FullCheckEvery == 0;
         foreach (var file in Enumerate(_spoolDir, includeArchive))
         {
             try
             {
-                IngestFile(file, result);
+                if (file.Gz)
+                {
+                    IngestFile(file, result);
+                    continue;
+                }
+
+                var info = new FileInfo(file.Path);
+                var stamp = (info.Length, info.LastWriteTimeUtc);
+                if (!checkAll && _read.TryGetValue(file.Key, out var seen) && seen == stamp) continue;
+                result.FilesOpened++;
+                _read.Remove(file.Key);
+                if (IngestFile(file, result) == stamp.Length) _read[file.Key] = stamp;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException)
             {
@@ -83,7 +107,8 @@ public sealed class Ingestor
 
     private sealed record Progress(long Id, string Hash, long Offset);
 
-    private void IngestFile(SpoolFile file, IngestResult result)
+    /// <returns>How far the file has been read, or -1 when that is not known.</returns>
+    private long IngestFile(SpoolFile file, IngestResult result)
     {
         byte[] buffer;
         long length;
@@ -101,7 +126,7 @@ public sealed class Ingestor
             var all = ms.ToArray();
             length = all.Length;
             var nl = Array.IndexOf(all, (byte)'\n');
-            if (nl < 0) return;
+            if (nl < 0) return -1;
             hash = HashLine(all.AsSpan(0, nl));
             reset = progress != null && (progress.Hash != hash || length < progress.Offset);
             start = progress == null || reset ? 0 : progress.Offset;
@@ -116,14 +141,14 @@ public sealed class Ingestor
             var nl = Array.IndexOf(head, (byte)'\n');
             if (nl < 0)
             {
-                if (length < FirstLineChunk) return; // the first line is not complete yet
+                if (length < FirstLineChunk) return -1; // the first line is not complete yet
                 nl = head.Length;
             }
 
             hash = HashLine(head.AsSpan(0, nl));
             reset = progress != null && (progress.Hash != hash || length < progress.Offset);
             start = progress == null || reset ? 0 : progress.Offset;
-            if (length <= start) return;
+            if (length <= start) return start;
             fs.Seek(start, SeekOrigin.Begin);
             buffer = new byte[length - start];
             var read = 0;
@@ -137,10 +162,10 @@ public sealed class Ingestor
             if (read < buffer.Length) Array.Resize(ref buffer, read);
         }
 
-        if (!reset && progress != null && length <= progress.Offset) return;
+        if (!reset && progress != null && length <= progress.Offset) return progress.Offset;
 
         var lastNl = Array.LastIndexOf(buffer, (byte)'\n');
-        if (lastNl < 0) return; // only a partial line: do not advance
+        if (lastNl < 0) return -1; // only a partial line: do not advance
 
         var pid = PidFromName(file.Key);
         using var tx = _db.BeginTransaction();
@@ -156,6 +181,7 @@ public sealed class Ingestor
             fileId = progress.Id;
             if (reset)
             {
+                MarkMobsForRegrouping(tx, fileId);
                 foreach (var table in ObserverDb.FileTables)
                     ObserverDb.Exec(_db, $"DELETE FROM \"{table}\" WHERE file_id={fileId}", tx);
             }
@@ -216,10 +242,26 @@ public sealed class Ingestor
         tx.Commit();
 
         result.Records += batchRecords;
+        result.MobRecords += writer.Mobs;
+        result.VisitRecords += writer.Visits;
         result.SkippedUnknown += batchUnknown;
         result.SkippedMalformed += batchMalformed;
         result.FilesTouched++;
+        return start + lastNl + 1;
     }
+
+    /// <summary>A restarted file takes its sightings and visits with it: the spots of those landblocks are grouped again
+    /// from what is left, and every visit count is taken again.</summary>
+    private void MarkMobsForRegrouping(SqliteTransaction tx, long fileId)
+    {
+        ObserverDb.Exec(_db, $"INSERT OR IGNORE INTO mob_regroup(landblock) SELECT DISTINCT upper(substr(cell, 1, 4)) FROM mob_sighting WHERE file_id={fileId}", tx);
+        ObserverDb.Exec(_db, "INSERT INTO meta(key, value) VALUES('mob_recount', '1') ON CONFLICT(key) DO UPDATE SET value='1'", tx);
+    }
+
+    /// <summary>Sightings or visits not yet worked into the spots, or spots not yet published.</summary>
+    public static bool HasPendingMobWork(SqliteConnection db) =>
+        ObserverDb.Scalar(db, "SELECT EXISTS(SELECT 1 FROM mob_sighting WHERE spot_id IS NULL) OR EXISTS(SELECT 1 FROM visit WHERE counted=0) " +
+                              "OR EXISTS(SELECT 1 FROM mob_regroup) OR EXISTS(SELECT 1 FROM mob_dirty)") is long and not 0;
 
     private Progress? GetProgress(string key)
     {
@@ -263,6 +305,11 @@ internal sealed class RecordWriter
     private readonly SqliteTransaction _tx;
     private readonly long _fileId;
     private readonly long? _filePid;
+
+    private string? _recorder;
+
+    public long Mobs { get; private set; }
+    public long Visits { get; private set; }
 
     public RecordWriter(SqliteConnection db, SqliteTransaction tx, long fileId, long? filePid)
     {
@@ -379,6 +426,10 @@ internal sealed class RecordWriter
         Run("INSERT INTO session(file_id, pid, t, event, recorder, server) VALUES($f,$pid,$t,$e,$rec,$s)",
             ("$pid", OptLong(r, "pid") ?? _filePid), ("$t", t), ("$e", OptStr(r, "event")),
             ("$rec", OptStr(r, "recorder")), ("$s", OptStr(r, "server")));
+        // Only visits by a recorder that records monsters count for spots; look at this file's earlier ones again.
+        if (OptStr(r, "recorder") is { } rec && rec != _recorder && Analysis.MobSpots.RecordsMobs(rec))
+            Run("UPDATE visit SET counted=0 WHERE file_id=$f AND counted=1");
+        _recorder = OptStr(r, "recorder");
     }
 
     private void Sight(JsonElement r)
@@ -408,6 +459,7 @@ internal sealed class RecordWriter
             ("$lv", OptLong(r, "level")), ("$cell", at.Cell), ("$x", at.X), ("$y", at.Y), ("$z", at.Z),
             ("$h", OptDouble(r, "heading")), ("$gh", OptDouble(r, "gameHour")),
             ("$st", still.HasValue ? (still.Value ? 1 : 0) : null), ("$src", OptStr(r, "source") ?? "spool"));
+        Mobs++;
     }
 
     private void Visit(JsonElement r)
@@ -420,9 +472,10 @@ internal sealed class RecordWriter
         var grid = r.TryGetProperty("grid", out var g) && g.ValueKind == JsonValueKind.Array ? g.GetRawText() : "[]";
         Run("INSERT INTO visit(file_id, pid, lb, indoor, enter, leave, t, cells, grid) VALUES($f,$pid,$lb,$in,$en,$lv,$t,$c,$g) " +
             "ON CONFLICT(file_id, lb, enter) DO UPDATE SET indoor=excluded.indoor, leave=excluded.leave, t=excluded.t, " +
-            "cells=excluded.cells, grid=excluded.grid WHERE excluded.t >= visit.t",
+            "cells=excluded.cells, grid=excluded.grid, counted=0 WHERE excluded.t >= visit.t",
             ("$pid", _filePid), ("$lb", lb), ("$in", indoor ? 1 : 0), ("$en", enter), ("$lv", OptStr(r, "leave")),
             ("$t", t), ("$c", cells), ("$g", grid));
+        Visits++;
     }
 
     private void Portal(JsonElement r)
