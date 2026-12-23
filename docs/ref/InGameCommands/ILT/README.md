@@ -8,4 +8,4 @@ Markdown versions of the custom server-side chat commands on the Infinite Leafti
 
 | File | Description |
 | --- | --- |
-| [ilt-commands.md](ilt-commands.md) | Infinite Leaftide commands: XP and attributes (`/xp`, `/attr`), enlightenment (`/enl`), UI layout, fellowships (`/fship`), coin autocrafting (`/clap`), banking (`/b`), and leaderboards (`/top`). |
+| [ilt-commands.md](ilt-commands.md) | Infinite Leaftide commands: XP and attributes (`/xp`, `/attr`), enlightenment (`/enl`), UI layout, fellowships (`/fship`), quest bonus (`/qb`), coin autocrafting (`/clap`), banking (`/b`), and leaderboards (`/top`). |

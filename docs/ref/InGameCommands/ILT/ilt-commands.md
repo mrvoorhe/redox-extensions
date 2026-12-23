@@ -51,6 +51,17 @@ Fellowships can have up to 29 members.
 | `/fship landblock` | Invites every player in your landblock. |
 | `/t <Character Name>, xp` | Automatically adds you to the named player's fellowship, if applicable. The source page doesn't explain the mechanism; it appears to be a tell with the text `xp` to a member of that fellowship. |
 
+## Quest Bonus
+
+Quest bonus (QB) comes from quest stamps. These commands aren't on the source page; the details are from using them in game (December 2026).
+
+| Command | Description |
+| --- | --- |
+| `/qb` | Shows your quest bonus: `Your current quest bonus count: 1,234`. Each completed stamp appears to count 2, and each incomplete one (such as a kill task in progress) 1. |
+| `/qb list` | Lists your stamps by name, first the completed ones, then the incomplete ones. |
+
+Used again too soon, the server refuses and says how long to wait (`[QB] This command may only be run once every ...`), seen at about a minute for `/qb list`.
+
 ## Enlightened Coins
 
 | Command | Description |
