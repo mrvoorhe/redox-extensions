@@ -40,6 +40,9 @@ public class RotationState
 
     public string FinalCommand { get; set; }
 
+    /// <summary>Deaths during the current run.</summary>
+    public int Deaths { get; set; }
+
     /// <summary>Counts runs, so a turn's watchdog knows whether its turn is still the current one.</summary>
     public int Turn { get; set; }
 
@@ -87,6 +90,9 @@ public class RotationStep
     /// <summary>Stop VT before acting (a run that timed out).</summary>
     public bool StopVT { get; set; }
 
+    /// <summary>Start VT: a run goes on after a death, which can have stopped it.</summary>
+    public bool StartVT { get; set; }
+
     /// <summary>For <see cref="RotationStepKind.SwitchTo"/>: what <see cref="RotationRules.SwitchStuck"/> needs to tell
     /// this switch from a later one.</summary>
     public int SwitchIndex { get; set; }
@@ -98,6 +104,10 @@ public class RotationStep
 public static class RotationRules
 {
     public const int MaxTries = 2;
+
+    /// <summary>Deaths in one run before the character is skipped.  A run command that carries on after a death by itself
+    /// gets this many tries.</summary>
+    public const int MaxDeaths = 3;
 
     /// <summary>A rotation with no step for this long is left alone and deleted (a crash nobody recovered).</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(90);
@@ -180,6 +190,7 @@ public static class RotationRules
             if (Same(me, current))
             {
                 state.Turn++;
+                state.Deaths = 0;
                 step.Kind = RotationStepKind.Run;
                 step.Character = current;
                 step.Messages.Add($"{current}'s turn ({state.Index + 1} of {state.Order.Count}, try {state.Tries[state.Index]})");
@@ -228,8 +239,8 @@ public static class RotationRules
     }
 
     /// <summary>
-    /// <paramref name="me"/> died during its run: skip it and go on (no retry; a death stops VT, so its run would never
-    /// send <c>done</c>).  Does nothing when it isn't <paramref name="me"/>'s run.
+    /// <paramref name="me"/> died during its run: the run goes on (VT is started again, as a death can stop it) until the
+    /// <see cref="MaxDeaths"/>th death, which skips the character.  Does nothing when it isn't <paramref name="me"/>'s run.
     /// </summary>
     public static RotationStep Died(RotationState state, string me, DateTime utcNow)
     {
@@ -237,9 +248,19 @@ public static class RotationRules
             return new RotationStep();
 
         var current = state.Current;
+        state.Deaths++;
+        if (state.Deaths < MaxDeaths)
+        {
+            state.LastActivityUtc = utcNow;
+            var goOn = new RotationStep { StartVT = true };
+            goOn.Messages.Add($"{current} died ({state.Deaths} of {MaxDeaths}), its run goes on");
+            return goOn;
+        }
+
         Skip(state);
         var next = Next(state, me, utcNow);
-        next.Messages.Insert(0, $"{current} died, skipping");
+        next.StopVT = true;
+        next.Messages.Insert(0, $"{current} died {MaxDeaths} times, skipping");
         return next;
     }
 

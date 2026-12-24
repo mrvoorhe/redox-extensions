@@ -33,9 +33,10 @@ a character (usually the main), and everything the client knew is gone.  So the 
 
 Each switch to a character, and each run on it that no switch led to (a crash mid-run on the main), is a try.  After 2
 tries a character is skipped for this rotation.  A run that hasn't sent `done` after 30 minutes is stopped (`/vt
-stop`) and skipped.  A character that dies during its run is skipped 15 s later (Decal's Death event): a death stops
-VT, so its run would never send `done`.  No retry, so a deadly spot costs one character, not two tries.  A switch that didn't happen at all (still the same character 2 minutes later, no crash) is tried
-again, which counts a try.  Switching back to `<main>` at the end gets 2 tries too; then the rotation is dropped without
+stop`) and skipped.  A character that dies during its run carries on with it: 15 s after the death (Decal's Death event)
+the rotation sends `/vt start`, as a death can stop VT.  The run command decides what to do next (try something else, or
+send `done`).  The third death in one run skips the character.  A switch that didn't happen at all (still the same
+character 2 minutes later, no crash) is tried again, which counts a try.  Switching back to `<main>` at the end gets 2 tries too; then the rotation is dropped without
 the final command.  A `done` from a character whose turn it isn't (e.g. a meta resumed by VT after a crash) is ignored.
 A file with no step for 90 minutes is stale: the next login deletes it and does nothing.  An unreadable file is deleted.
 

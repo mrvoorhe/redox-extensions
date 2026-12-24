@@ -190,22 +190,50 @@ public class RotationRulesTests
     }
 
     [Test]
-    public void DeathDuringRunSkipsToNext()
+    public void ThirdDeathDuringRunSkipsToNext()
     {
         var s = Create("Rexford", "Wexley", "Valdor");
         RotationRules.Next(s, "Rexford", Now);
         RotationRules.Done(s, "Rexford", Now);
         RotationRules.Next(s, "Wexley", Now);
 
-        AssertStep(RotationRules.Died(s, "Wexley", Now), RotationStepKind.SwitchTo, "Valdor");
+        for (var death = 1; death < RotationRules.MaxDeaths; death++)
+        {
+            var goOn = RotationRules.Died(s, "Wexley", Now);
+            AssertStep(goOn, RotationStepKind.None);
+            Assert.That(goOn.StartVT, Is.True);
+            Assert.That(goOn.Messages, Has.Count.EqualTo(1));   // what gets the count saved
+            Assert.That(s.Current, Is.EqualTo("Wexley"));
+        }
+
+        var skip = RotationRules.Died(s, "Wexley", Now);
+        AssertStep(skip, RotationStepKind.SwitchTo, "Valdor");
+        Assert.That(skip.StartVT, Is.False);
+        Assert.That(skip.StopVT, Is.True);
         Assert.That(s.Skipped, Is.EqualTo(new[] { "Wexley" }));
     }
 
     [Test]
-    public void DeathOfTheMainSkipsItButStillEndsOnIt()
+    public void EachRunCountsItsOwnDeaths()
     {
         var s = Create("Rexford", "Wexley");
         RotationRules.Next(s, "Rexford", Now);
+        RotationRules.Died(s, "Rexford", Now);
+        RotationRules.Died(s, "Rexford", Now);
+        RotationRules.Done(s, "Rexford", Now);
+        RotationRules.Next(s, "Wexley", Now);
+        Assert.That(s.Deaths, Is.EqualTo(0));
+        AssertStep(RotationRules.Died(s, "Wexley", Now), RotationStepKind.None);
+        Assert.That(s.Skipped, Is.Empty);
+    }
+
+    [Test]
+    public void DeathsOfTheMainSkipItButStillEndOnIt()
+    {
+        var s = Create("Rexford", "Wexley");
+        RotationRules.Next(s, "Rexford", Now);
+        RotationRules.Died(s, "Rexford", Now);
+        RotationRules.Died(s, "Rexford", Now);
         AssertStep(RotationRules.Died(s, "Rexford", Now), RotationStepKind.SwitchTo, "Wexley");
         RotationRules.Next(s, "Wexley", Now);
         AssertStep(RotationRules.Done(s, "Wexley", Now), RotationStepKind.SwitchTo, "Rexford");

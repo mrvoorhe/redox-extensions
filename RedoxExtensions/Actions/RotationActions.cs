@@ -22,7 +22,8 @@ internal static class RotationActions
     // Long enough for VT and UB to finish starting after login, and for ThwargLauncher's startup commands.
     private static readonly TimeSpan DelayAfterLogin = TimeSpan.FromSeconds(10);
 
-    // Lets the character finish dying and respawn before the switch logs it out.
+    // Lets the character finish dying and respawn before VT is started again or the switch logs it out, and a run that
+    // ends itself on its last death say done first.
     private static readonly TimeSpan DelayAfterDeath = TimeSpan.FromSeconds(15);
 
     // The rotation's own timers (not QueueDelayedAction, which sleeps on the plugin's only background thread, and not
@@ -198,6 +199,8 @@ internal static class RotationActions
 
         if (step.StopVT)
             VTActions.StopVT();
+        if (step.StartVT)
+            VTActions.StartVT();
 
         switch (step.Kind)
         {
